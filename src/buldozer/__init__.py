@@ -35,7 +35,7 @@ __all__ = ["BuldozerConfig", "BuldozerLink", "BuldozerError", "NotRunning", "Tim
            "ScriptChannel", "ScriptError", "View", "ViewerInfo", "running_viewers", "cleanup", "profile_root",
            "World", "read_world", "make_objects", "__version__"]
 
-__version__ = "0.0.2"
+__version__ = "0.0.3"
 
 
 class BuldozerError(Exception):
