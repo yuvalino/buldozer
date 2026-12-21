@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "buldozer"
+version = "0.0.1"
+description = "Drive Bohemia's editor viewer (Buldozer) from Python: load terrains, show models, move the camera, take pictures"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "yuvalino" }]
+keywords = ["dayz", "arma", "bohemia", "buldozer", "terrain builder", "object builder", "modding", "mcp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: Games/Entertainment",
+    "Topic :: Multimedia :: Graphics :: Capture :: Screen Capture",
+]
+dependencies = ["numpy>=1.24", "bisbox>=0.0.3", "vwin>=0.1.0", "mcp>=1.2", "pillow>=10"]
+
+[project.urls]
+Homepage = "https://github.com/yuvalino/buldozer"
+Issues = "https://github.com/yuvalino/buldozer/issues"
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+buldozer-mcp = "buldozer.mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+buldozer = ["channel_mod/*", "channel_mod/scripts/5_Mission/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["data: needs game data on the work drive (skipped when it is missing)"]
