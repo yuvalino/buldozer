@@ -28,7 +28,7 @@ editors do, so a script can put a terrain or a model in front of the engine and
 get a picture back, without either editor running.
 
 <p align="center">
-  <img alt="vanilla models shown through the model link" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/model_gallery.png" width="720" />
+  <img alt="a village of ChernarusPlus in the terrain viewer, camera set by buldozer" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/hero.png" width="720" />
 </p>
 
 ## Install
@@ -52,25 +52,6 @@ Terrains and models are read with [bisbox](https://pypi.org/project/bisbox/), an
 runs inside [vwin](https://pypi.org/project/vwin/) so it never takes your focus or mouse
 pointer (see below). Both are installed with buldozer.
 
-## Show a model
-
-```python
-from buldozer import BuldozerConfig, ObjectLink, capture
-
-with ObjectLink(BuldozerConfig.detect()) as link:
-    link.show(r"dz\structures\residential\houses\house_1w01.p3d")
-    link.set_controller("doors1", 1.0)              # open the front door
-    link.set_environment(overcast=0.3, time="15:00")
-    capture.save_png(link.screenshot(stable=True), "house.png")
-```
-
-`buldozer.object.controllers_of(model)` lists the animation sources a model
-has, read from the binarised model or from its `model.cfg`.
-
-<p align="center">
-  <img alt="a door controller swept from closed to open" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/controller_sweep.png" width="720" />
-</p>
-
 ## Load a terrain
 
 ```python
@@ -89,7 +70,33 @@ and have the viewer save the edited terrain to a file. Edits the user makes in
 the viewer come back as events (`poll()`, `on()`, `wait_event()`).
 
 <p align="center">
-  <img alt="a region of ChernarusPlus over the terrain link" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/terrain_region.png" width="720" />
+  <img alt="a region of ChernarusPlus loaded over the terrain link" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/terrain_region.png" width="720" />
+</p>
+
+Heights and objects can be changed while the viewer runs: here an 18 m mound is raised in a
+field and a house is put on top.
+
+<p align="center">
+  <img alt="before and after set_heights and create_object" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/terrain_edit.png" width="720" />
+</p>
+
+## Show a model
+
+```python
+from buldozer import BuldozerConfig, ObjectLink, capture
+
+with ObjectLink(BuldozerConfig.detect()) as link:
+    link.show(r"dz\structures\residential\houses\house_1w01.p3d")
+    link.set_controller("doors1", 1.0)              # open the front door
+    link.set_environment(overcast=0.3, time="15:00")
+    capture.save_png(link.screenshot(stable=True), "house.png")
+```
+
+`buldozer.object.controllers_of(model)` lists the animation sources a model
+has, read from the binarised model or from its `model.cfg`.
+
+<p align="center">
+  <img alt="a door controller swept from closed to open" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/controller_sweep.png" width="720" />
 </p>
 
 ## Aim the camera
@@ -110,6 +117,10 @@ metres in both viewers: the model viewer stands its model at about (512, 50, 512
 own camera 20 m south of it, so `link.view()` right after `show()` tells you where to aim from.
 The view is put back after every `show()`.
 
+<p align="center">
+  <img alt="four views of one village, each set with shoot()" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/camera_views.png" width="720" />
+</p>
+
 ## Pictures and recordings
 
 `screenshot()` captures the viewer's window, also while it is covered or
@@ -118,7 +129,7 @@ as MP4 when ffmpeg is installed and as a GIF otherwise. `capture.contact_sheet()
 lays frames out in a grid with labels.
 
 <p align="center">
-  <img alt="a recording of the garage doors opening" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/doors.gif" width="480" />
+  <img alt="the camera circling a village, one shoot() per frame" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/terrain_orbit.gif" width="560" />
 </p>
 
 ## For AI: the MCP server
