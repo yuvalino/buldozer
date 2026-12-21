@@ -105,8 +105,10 @@ print(link.view())                                                    # where it
 image = link.shoot((6150, 320, 7650), yaw=300, pitch=-10)              # set the view, then capture
 ```
 
-Yaw is clockwise from north, pitch negative looks down. In the model viewer coordinates are
-model space, and the view is put back after every `show()`.
+Yaw is clockwise from north, pitch negative looks down. Coordinates are the viewer's world
+metres in both viewers: the model viewer stands its model at about (512, 50, 512) and starts its
+own camera 20 m south of it, so `link.view()` right after `show()` tells you where to aim from.
+The view is put back after every `show()`.
 
 ## Pictures and recordings
 
@@ -137,16 +139,15 @@ claude mcp add buldozer -- buldozer-mcp
 Tools: `buldozer_start`, `buldozer_stop`, `buldozer_list`, `buldozer_show_model`,
 `buldozer_set_controller`, `buldozer_set_rtm`, `buldozer_environment`, `buldozer_load_world`,
 `buldozer_camera`, `buldozer_view`, `buldozer_attach`, `buldozer_edit_objects`,
-`buldozer_screenshot`, `buldozer_record`, `buldozer_run`, `check_animation`, `check_rtm`,
-`compare`, and the text-only `find_files`, `model_animations`, `world_info`, `height_at` and
-`objects_in_area`, which need no viewer. Every picture comes back inline, and its full-size
-file is written to `--out`.
+`buldozer_screenshot`, `buldozer_record`, `buldozer_run`, `buldozer_controllers`,
+`buldozer_check_animation`, `buldozer_check_rtm` and `buldozer_compare`. Every picture comes
+back inline, and its full-size file is written to `--out`.
 
 ## Several viewers at once
 
 Every link starts its own viewer process with its own profile folder, so a
 terrain viewer and a model viewer, or several of either, run side by side.
-Profiles live under `%LOCALAPPDATA%\buldozer` (`BULDOZER_PROFILES` moves them), never on the
+Profiles live under `%LOCALAPPDATA%\python-buldozer` (`BULDOZER_PROFILES` moves them), never on the
 work drive; `buldozer.cleanup()` prunes their logs, and `buldozer.running_viewers()` finds
 viewers another process started.
 

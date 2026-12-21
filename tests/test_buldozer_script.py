@@ -95,7 +95,7 @@ def test_view_arguments():
     from dataclasses import dataclass
 
     @dataclass
-    class Camera:                       # the shape of pyarma's renderer camera
+    class Camera:                       # any object with position, target and fov
         position: list
         target: list
         fov: float
@@ -294,7 +294,7 @@ def test_profile_root(monkeypatch, tmp_path):
     assert P.profile_root(tmp_path / "x") == tmp_path / "x"
     monkeypatch.delenv(P.PROFILES_ENV)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
-    assert P.profile_root() == tmp_path / "lad" / "buldozer"
+    assert P.profile_root() == tmp_path / "lad" / "python-buldozer"
 
 
 def _me() -> dict:
@@ -352,8 +352,7 @@ def _touch(p: Path, age: float, size: int = 10):
 
 @windows
 def test_cleanup(tmp_path):
-    root, work = tmp_path / "root", tmp_path / "work"
-    (work / "Buldozer_pyarma_1").mkdir(parents=True)
+    root = tmp_path / "root"
     held = P.ProfileClaim(root)                              # viewer_1: a live link
     held_file = held.path / "a.RPT"
     _touch(held_file, 0)
@@ -372,9 +371,8 @@ def test_cleanup(tmp_path):
         (p / "Users").mkdir()
     (root / "mod").mkdir()
     try:
-        rep = P.cleanup(root, workdir=work)
+        rep = P.cleanup(root)
         assert rep["taken"] == [str(held.path)] and held_file.exists()
-        assert rep["legacy"] == [str(work / "Buldozer_pyarma_1")] and (work / "Buldozer_pyarma_1").is_dir()
         assert [x["profile"] for x in rep["pruned"]] == [str(root / "viewer_2"), str(root / "viewer_3")]
         v2 = root / "viewer_2"
         assert sorted(f.name for f in v2.glob("*.RPT")) == [f"DayZDiag_x64_{i}.RPT" for i in (2, 3, 4, 5)]
@@ -383,12 +381,12 @@ def test_cleanup(tmp_path):
         assert (v2 / "CrashReporter.log").exists() and (v2 / "Users").is_dir()
         assert rep["bytes_freed"] == 2 * (2 * 2 * 10 + 1000)
         assert "viewer.json" in rep["pruned"][0]["deleted"]
-        rep = P.cleanup(root, remove=True, workdir=work)
+        rep = P.cleanup(root, remove=True)
         assert rep["removed"] == [str(root / "viewer_2"), str(root / "viewer_3")]
         assert not (root / "viewer_2").exists() and held.path.is_dir() and (root / "mod").is_dir()
     finally:
         held.release()
-    assert P.cleanup(tmp_path / "none", workdir=work)["pruned"] == []
+    assert P.cleanup(tmp_path / "none")["pruned"] == []
     assert P.running_viewers(root) == []
 
 

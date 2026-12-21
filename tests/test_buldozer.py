@@ -7,6 +7,7 @@ to opt in.
 import os
 import struct
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -331,3 +332,15 @@ def test_package_never_writes_the_mouse():
         for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
             m = forbidden.search(line.replace("GetClipCursor", ""))
             assert not m, f"{f.name}:{n}: {m.group(0)} is not allowed in buldozer"
+
+
+def test_read_world_of_the_viewers_own_export():
+    """A 1WZD the terrain viewer exported (64 x 64, one height changed, one object moved, one
+    created, one destroyed): its object list ends with an empty entry plus the 1WZD dword."""
+    from buldozer.world import read_world
+    back = read_world(Path(__file__).parent / "data" / "viewer_export_1wzd.wrp")
+    assert back.heights.shape == (64, 64) and back.cell_size == pytest.approx(7.5)
+    assert back.heights[31, 31] == pytest.approx(33.0) and back.heights[30, 33] == pytest.approx(25.0)
+    assert list(back.objects["id"]) == [1, 3]
+    assert sorted(round(float(y)) for y in back.objects["transform"][:, 3, 1]) == [30, 40]
+    assert back.models == [r"dz\structures\residential\houses\house_1w01.p3d"]

@@ -1,4 +1,4 @@
-"""MCP layer: reply/image helpers, the tool wrappers and (with game data on the work drive) the data tools."""
+"""MCP layer: reply/image helpers, the tool wrappers and (with game data on the work drive) buldozer_controllers."""
 import inspect
 import json
 import struct
@@ -90,7 +90,7 @@ def test_server_wrapper_hides_workspace_and_reports_errors(tmp_path):
             self.data, self.format = data, format
 
     ws = Workspace(out_dir=tmp_path)
-    tool = server._wrap(T.model_animations, ws, Img)
+    tool = server._wrap(T.buldozer_controllers, ws, Img)
     assert list(inspect.signature(tool).parameters) == ["model"]
     out = tool(model="missing.p3d")
     assert "error" in json.loads(out[0])
@@ -108,27 +108,15 @@ def _data(*parts):
     return root
 
 
-def test_model_tools_on_vanilla_house(tmp_path):
+def test_only_buldozer_tools():
+    assert all(name.startswith("buldozer_") for name in T.TOOLS)
+
+
+def test_controllers_of_vanilla_house(tmp_path):
     root = _data("DZ", "structures", "residential", "houses", "House_1W01.p3d")
     ws = Workspace(workdir=root, out_dir=tmp_path)
-    ctl = {c["controller"]: c for c in T.model_animations(ws, HOUSE).data["controllers"]}
+    ctl = {c["controller"]: c for c in T.buldozer_controllers(ws, HOUSE).data["controllers"]}
     assert set(ctl) == {"doors1", "doors2", "doors3"} and ctl["doors1"]["max"] == 1.0
-    found = T.find_files(ws, r"dz\structures\residential\houses", "house_1w01*.p3d").data
-    assert HOUSE.lower() in [f.lower() for f in found["files"]]
     with pytest.raises(WorkspaceError, match="no model"):
-        T.model_animations(ws, "dz\\nope.p3d")
-    ws.close()
-
-
-def test_world_tools_on_chernarus(tmp_path):
-    root = _data("DZ", "worlds", "chernarusplus", "world", "ChernarusPlus.wrp")
-    ws = Workspace(workdir=root, out_dir=tmp_path)
-    wrp = r"DZ\worlds\chernarusplus\world\ChernarusPlus.wrp"
-    info = T.world_info(ws, wrp).data
-    assert info["grid"] == [2048, 2048] and info["cell_size_m"] == 7.5 and info["objects"] > 2_000_000
-    assert T.height_at(ws, wrp, 6100, 7700).data["height"] == pytest.approx(301.0, abs=2.0)
-    near = T.objects_in_area(ws, wrp, 6100, 7700, radius=50, limit=5).data
-    assert near["count"] > 0 and len(near["objects"]) <= 5
-    assert near["objects"] == sorted(near["objects"], key=lambda o: o["distance"])
-    assert T.world_info(ws, r"DZ\worlds\chernarusplus\world").data["grid"] == [2048, 2048]   # folder works too
+        T.buldozer_controllers(ws, "dz\\nope.p3d")
     ws.close()

@@ -22,7 +22,7 @@ viewer kind; it is described at the end.
 | `-scrDef=NO_GUI_INGAME` removes that menu | the shipped mission script (`P:\scripts\5_Mission\someMission.c`) creates a menu-less mission when that script define is set; pictures are clean with it |
 | model link needs `-noLand`; without it the first "show model" ends the viewer with `No world with name 'Intro'` | exit code 1 and that line in the report file |
 | terrain link must not use `-noLand`; it starts on an empty sea | default picture: sea, with the editor's status text top-left |
-| every instance gets its own `-profiles=` folder; the viewer writes `*.RPT`, `script_*.log`, `error_*.log`, after a crash `crash_*.log` + `*.mdmp`, and `Users\Buldozer\*` there | folder contents after runs; buldozer uses `%LOCALAPPDATA%\buldozer\viewer_<n>` (see "Profiles" under Script channel; pyarma, where this started, used `P:\Buldozer_pyarma_<n>`), locks it and keeps the newest four files of each kind |
+| every instance gets its own `-profiles=` folder; the viewer writes `*.RPT`, `script_*.log`, `error_*.log`, after a crash `crash_*.log` + `*.mdmp`, and `Users\Buldozer\*` there | folder contents after runs; buldozer uses `%LOCALAPPDATA%\python-buldozer\viewer_<n>` (see "Profiles" under Script channel), locks it and keeps the newest four files of each kind |
 | the report file is buffered: after a kill it ends early; after a clean quit it is complete | compared both |
 | start-up: window after 0.6 s, links answer after 2.2-3.0 s, first model on screen 2.9-5 s after that (scene load), later model swaps 0.05-0.4 s | timings in `examples/buldozer/manifest.json` |
 | several viewers run at once | a terrain-link viewer and a model-link viewer ran together, each with its own profile (picture 12 of the showcase) |
@@ -183,16 +183,16 @@ terrain link's cursor record moves only x and z; the model link has no camera at
 | `modded class MissionBase { override void OnUpdate(float timeslice) { super.OnUpdate(timeslice); ... } }` runs every frame in **both** viewer kinds from start-up on, also while the terrain viewer shows only sea | a frame counter written to a file rose by about 25 per second with the display off |
 | a request is applied within one frame; a `ping` round trip takes 30-40 ms (ten in a row: 30-40 ms each, both kinds; the first one in the model viewer 1.5 s, during its start-up) | sequence numbers echoed back; timings 2026-12-21 |
 | `$profile:<name>` is a file in the `-profiles=` folder; `OpenFile` (read / write / append), `FGets` (one line), `FPrintln`, `CloseFile`, `FileExist`, `DeleteFile`, `CopyFile` exist; there is **no rename** | files appeared; the game's own script declarations |
-| the `-profiles=` folder may be anywhere: a folder under the user's temp folder worked exactly like `P:\Buldozer_pyarma_<n>` | all channel runs |
+| the `-profiles=` folder may be anywhere: a folder under the user's temp folder worked exactly like one on the work drive | all channel runs |
 | a **relative** `-profiles=` path is taken relative to the current folder of that drive (`C:foo` became `C:\foo`) | stray folders after a path lost its backslashes; buldozer insists on absolute paths |
-| a fresh profile is about 0.7 MB; `P:\Buldozer_pyarma_1` after a day of runs was 28 MB (dumps and logs) | folder sizes |
+| a fresh profile is about 0.7 MB; a profile after a day of runs was 28 MB (dumps and logs) | folder sizes |
 
 ### The camera
 
 | Rule | Evidence |
 |---|---|
 | `Camera.Cast(GetGame().CreateObject("staticcamera", pos, true))` makes a camera, `SetActive(true)` makes it the view | `GetType()` of the current camera then reports `StaticCamera` |
-| `SetPosition(vector)` takes world metres with absolute height in the terrain viewer; in the model viewer the values read back are exactly those set (model space per the first experiments; **not checked on a picture**) | `view.set` then `view.get`: (1234.5, 87.25, 2345.75) and (-3, 2, -8) read back exactly in both kinds |
+| `SetPosition(vector)` takes world metres with absolute height in the terrain viewer; in the model viewer the values read back are exactly those set (world metres: pictures show the model at about (512, 50, 512), the editor camera starting at (512, 50, 492) facing north, and shots aimed at (512, 48, 512) from south, east, west, above and south-east all centre the house) | `view.set` then `view.get`: (1234.5, 87.25, 2345.75) and (-3, 2, -8) read back exactly in both kinds |
 | `SetOrientation(Vector(yaw, pitch, roll))` in degrees; yaw clockwise from north (+z), pitch negative looks down; a yaw over 180 reads back as yaw - 360 | yaw 135, pitch -20 gave direction (0.66446, -0.34202, -0.66446); yaw 300, pitch -89 read back as -59.99997, -89.00005 with direction (-0.01511, -0.99985, 0.00873) |
 | `SetFOV(radians)`; `Camera.GetCurrentFOV()` reads it back while the script's camera is active | 0.6, 0.8 and 0.9 read back exactly; vertical or horizontal not known (needs a picture) |
 | `GetGame().GetCurrentCameraPosition()` / `GetCurrentCameraDirection()` report the view in use, the editor's own included | terrain viewer at start: (0, 24.97, -43.88) looking (0, -0.479, 0.878), 28.6 degrees down; model viewer before any model: (0, 0, 0) looking (1, 0, 0); after a model is shown: (512, 50, 492) looking north |
@@ -242,11 +242,11 @@ with five decimals (its own float formatting drops digits on large coordinates).
 
 | Rule | Why |
 |---|---|
-| profiles live under `%LOCALAPPDATA%\buldozer\viewer_<n>` (`BuldozerConfig.profile_root`, `BULDOZER_PROFILES`), never on the work drive by default; an explicit `profile` must be absolute | the work drive is the user's project folder |
+| profiles live under `%LOCALAPPDATA%\python-buldozer\viewer_<n>` (`BuldozerConfig.profile_root`, `BULDOZER_PROFILES`), never on the work drive by default; an explicit `profile` must be absolute | the work drive is the user's project folder |
 | the mod is copied to `<root>\mod` (only missing or different files) and passed as `-mod=`, merged into a caller's `-mod=` | a path free of spaces, whatever the package's install folder |
 | a profile is taken while its `buldozer.lock` is locked by a live link, or while its `viewer.json` (pid, creation time, exe, kind) names a running process with that creation time | a link whose Python process died leaves its viewer running; a new link must not share the folder |
 | at launch the channel files are deleted; at close also `viewer.json`, and logs are pruned (newest four of each kind, dumps newest two) | dumps accumulate at every close |
-| `buldozer.cleanup(root=None, remove=False)` prunes (or removes) every profile that is not taken and lists old `P:\Buldozer_pyarma_<n>` folders as `legacy` without touching them | |
+| `buldozer.cleanup(root=None, remove=False)` prunes (or removes) every profile that is not taken | |
 
 ## What made the viewer crash (the dump files in the profile folder)
 

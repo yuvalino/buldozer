@@ -1,7 +1,7 @@
 """Where viewers keep their profile folders, who owns one, and cleaning up after them.
 
 * Root: ``BuldozerConfig.profile_root``, else ``BULDOZER_PROFILES``, else
-  ``%LOCALAPPDATA%\\buldozer``.  Profiles are ``<root>\\viewer_<n>``; the script channel's
+  ``%LOCALAPPDATA%\\python-buldozer``.  Profiles are ``<root>\\viewer_<n>``; the script channel's
   mod is kept in ``<root>\\mod``.  Never the work drive by default.
 * A profile is *taken* while its ``buldozer.lock`` is locked by a live link, or while the process
   named in its ``viewer.json`` still runs (same id **and** creation time).
@@ -43,7 +43,7 @@ def profile_root(explicit=None) -> Path:
     if env:
         return Path(env)
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "buldozer"
+    return Path(base) / "python-buldozer"
 
 
 # ------------------------------------------------------------------------------------------
@@ -302,24 +302,14 @@ def _size(folder: Path) -> int:
     return total
 
 
-def _legacy(workdir=None) -> list[str]:
-    wd = Path(workdir or os.environ.get("BULDOZER_WORKDIR", "P:\\"))
-    try:
-        return sorted(str(p) for p in wd.glob("Buldozer_pyarma_*") if p.is_dir())
-    except OSError:
-        return []
-
-
-def cleanup(root=None, *, remove: bool = False, workdir=None) -> dict:
+def cleanup(root=None, *, remove: bool = False) -> dict:
     """Tidy every profile under ``root`` that is not taken: delete leftover channel files and a
     stale ``viewer.json`` and prune logs and dumps; with ``remove=True`` delete the whole folder.
 
-    Never touches a taken profile.  Old ``<work drive>\\Buldozer_pyarma_<n>`` folders are only
-    listed (``legacy``), never touched.  Returns what was done.
+    Never touches a taken profile.  Returns what was done.
     """
     root = profile_root(root)
-    report = {"root": str(root), "taken": [], "pruned": [], "removed": [], "bytes_freed": 0,
-              "legacy": _legacy(workdir)}
+    report = {"root": str(root), "taken": [], "pruned": [], "removed": [], "bytes_freed": 0}
     if not root.is_dir():
         return report
     for p in sorted(root.glob("viewer_*")):

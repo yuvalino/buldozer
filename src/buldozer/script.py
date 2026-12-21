@@ -364,11 +364,11 @@ class ScriptChannel:
 def view_arguments(position, look_at=None, yaw=None, pitch=None, roll=0.0, fov=None, current=None):
     """Normalise ``set_view`` arguments to ``(position, yaw, pitch, roll, fov)``.
 
-    ``position`` may also be a camera object with ``position``, ``target`` and a vertical ``fov`` in degrees, such as pyarma's renderer camera (eye, target and its vertical
-    field of view in degrees), given alone.  ``current`` is a callable returning the current
+    ``position`` may also be a camera object with ``position``, ``target`` and a vertical
+    ``fov`` in degrees, given alone.  ``current`` is a callable returning the current
     :class:`View`, used when neither ``look_at`` nor ``yaw``/``pitch`` is given.
     """
-    if hasattr(position, "position") and hasattr(position, "target"):          # a render Camera
+    if hasattr(position, "position") and hasattr(position, "target"):          # a camera object
         if look_at is not None or yaw is not None or pitch is not None:
             raise ValueError("a Camera is given alone")
         cam = position

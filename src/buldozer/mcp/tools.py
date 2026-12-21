@@ -5,7 +5,6 @@ directly.  Image tools write the full-size PNG to ``ws.out_dir`` and return a re
 """
 from __future__ import annotations
 
-import fnmatch
 import math
 import time
 
@@ -30,26 +29,11 @@ def _round(v, n=2):
 
 
 # =============================================================================================
-# data (read with bisbox, no viewer needed)
+# Buldozer
 # =============================================================================================
-def find_files(ws: Workspace, folder: str, pattern: str = "*.p3d", limit: int = 50) -> Reply:
-    """List files on the work drive below ``folder`` whose name matches ``pattern`` (shell wildcards)."""
-    base = ws.resolve(folder)
-    if not base.is_dir():
-        raise WorkspaceError(f"no folder {folder} on the work drive ({ws.workdir})")
-    names = []
-    for p in base.rglob("*"):
-        if p.is_file() and fnmatch.fnmatch(p.name.lower(), pattern.lower()):
-            names.append(ws.game_path(p))
-            if len(names) > limit:
-                break
-    return Reply({"folder": folder, "pattern": pattern, "count": min(len(names), limit), "files": names[:limit],
-                  "truncated": len(names) > limit})
-
-
-def model_animations(ws: Workspace, model: str) -> Reply:
-    """Controllers ("animation sources") a model has, with their value ranges and the animations they drive.
-    Read from a binarized model's own table, else from the nearest model.cfg."""
+def buldozer_controllers(ws: Workspace, model: str) -> Reply:
+    """Animation controllers ("animation sources") of a model, as buldozer_set_controller takes them, with their
+    value ranges and the animations they drive.  Read from the model file; needs no running Buldozer."""
     from ..object import controllers_of
     path = ws.resolve(model)
     if not path.is_file():
@@ -59,52 +43,6 @@ def model_animations(ws: Workspace, model: str) -> Reply:
                                                    "animations": v["animations"]} for k, v in ctl.items()]})
 
 
-def world_info(ws: Workspace, world: str) -> Reply:
-    """Size, grid, height range and object counts of a terrain (.wrp file)."""
-    w = ws.world(world)
-    counts = np.bincount(w.objects["model"], minlength=len(w.models)) if len(w.objects) else np.zeros(0, int)
-    top = np.argsort(counts)[::-1][:15]
-    return Reply({"world": world, "grid": list(w.grid_size),
-                  "cell_size_m": float(w.cell_size), "size_m": _round(w.size),
-                  "height_min": _round(w.heights.min()), "height_max": _round(w.heights.max()),
-                  "objects": int(len(w.objects)), "models": len(w.models),
-                  "ground_materials": len(w.materials),
-                  "most_used_models": [{"model": w.models[i], "count": int(counts[i])} for i in top if counts[i]]})
-
-
-def height_at(ws: Workspace, world: str, x: float, z: float) -> Reply:
-    """Terrain surface height at a point (metres; x east, z north)."""
-    w = ws.world(world)
-    return Reply({"x": x, "z": z, "height": _round(w.height_at(x, z), 3)})
-
-
-def objects_in_area(ws: Workspace, world: str, x: float, z: float, radius: float = 100.0,
-                    model_filter: str | None = None, limit: int = 50) -> Reply:
-    """Objects within ``radius`` metres of a point, nearest first, with a count per model."""
-    w = ws.world(world)
-    pos = w.positions
-    d_all = np.hypot(pos[:, 0] - x, pos[:, 2] - z)
-    hits = np.flatnonzero(d_all <= radius)
-    if model_filter and len(hits):
-        pat = model_filter.lower()
-        keep = np.array([fnmatch.fnmatch(w.models[m].lower(), pat) or pat in w.models[m].lower()
-                         for m in w.objects["model"][hits]], dtype=bool)
-        hits = hits[keep]
-    d = d_all[hits]
-    order = np.argsort(d)
-    per_model: dict = {}
-    for mi in w.objects["model"][hits]:
-        per_model[w.models[mi]] = per_model.get(w.models[mi], 0) + 1
-    rows = [{"index": int(hits[i]), "id": int(w.objects["id"][hits[i]]), "model": w.models[w.objects["model"][hits[i]]],
-             "position": _round(pos[hits[i]]), "distance": _round(d[i], 1)} for i in order[:limit]]
-    return Reply({"center": [x, z], "radius": radius, "count": int(len(hits)), "objects": rows,
-                  "truncated": len(hits) > limit,
-                  "by_model": dict(sorted(per_model.items(), key=lambda kv: -kv[1])[:25])})
-
-
-# =============================================================================================
-# Buldozer ("engine" backend)
-# =============================================================================================
 def _shot(ws: Workspace, inst, name: str, reply: Reply | None = None, settle: bool = True) -> Reply:
     """Capture the instance's window into the reply, with its status line."""
     from .. import capture
@@ -171,7 +109,7 @@ def buldozer_show_model(ws: Workspace, model: str, buldozer: str | None = None, 
 
 def buldozer_set_controller(ws: Workspace, controller: str, value: float, buldozer: str | None = None,
                             capture: bool = True) -> Reply:
-    """Set one animation controller of the shown model (names from model_animations)."""
+    """Set one animation controller of the shown model (names from buldozer_controllers)."""
     inst = ws.get(buldozer, "object")
     with inst.lock:
         lo, hi = inst.link.set_controller(controller, float(value))
@@ -249,7 +187,8 @@ def _view_data(v) -> dict:
 
 def buldozer_camera(ws: Workspace, position, target=None, fov: float | None = None, yaw: float | None = None,
                     pitch: float | None = None, buldozer: str | None = None, capture: bool = True) -> Reply:
-    """Aim a Buldozer's camera (any mode): eye ``position`` [x, y, z] metres (model space in object mode)
+    """Aim a Buldozer's camera (any mode): eye ``position`` [x, y, z] world metres (object mode stands
+    the model at about [512, 50, 512]; buldozer_view right after buldozer_show_model gives the viewer's own framing)
     looking at ``target`` [x, y, z], or along ``yaw`` (degrees clockwise from north) and ``pitch`` (degrees,
     negative looks down).  ``fov`` is the field of view in degrees.  Without target/yaw/pitch the current
     orientation is kept.  Returns the view now in force."""
@@ -406,12 +345,12 @@ def _autocrop(frames, margin: float = 0.12):
     return [np.ascontiguousarray(f[y0:y1, x0:x1]) for f in frames]
 
 
-def check_animation(ws: Workspace, model: str, controller: str | None = None, steps: int = 5,
+def buldozer_check_animation(ws: Workspace, model: str, controller: str | None = None, steps: int = 5,
                     buldozer: str | None = None, crop: bool = True) -> Reply:
     """Show a model in Buldozer and sweep an animation controller across its range, returning one labelled
     sheet.  Without ``controller`` every controller of the model is swept (one row each).  ``crop`` trims
     the frames to the model, since the viewer's camera cannot be moved in object mode."""
-    info = model_animations(ws, model).data
+    info = buldozer_controllers(ws, model).data
     ctls = [c for c in info["controllers"] if controller is None or c["controller"].lower() == controller.lower()]
     if not ctls:
         raise WorkspaceError(f"{model} has no controller {controller!r}; it has: "
@@ -439,7 +378,7 @@ def check_animation(ws: Workspace, model: str, controller: str | None = None, st
                        ws.out_path("check_animation"), max(ws.inline_max, 1792))
 
 
-def check_rtm(ws: Workspace, model: str, rtm: str, steps: int = 6, buldozer: str | None = None) -> Reply:
+def buldozer_check_rtm(ws: Workspace, model: str, rtm: str, steps: int = 6, buldozer: str | None = None) -> Reply:
     """Show a model in Buldozer with a skeletal animation file and return its poses across the animation."""
     inst = ws.get(buldozer, "object")
     from .. import capture as cap
@@ -458,7 +397,7 @@ def check_rtm(ws: Workspace, model: str, rtm: str, steps: int = 6, buldozer: str
         tile(frames, cols=min(6, len(frames)), labels=labels), ws.out_path("check_rtm"), max(ws.inline_max, 1792))
 
 
-def compare(ws: Workspace, instances: list | None = None, steps: list | None = None) -> Reply:
+def buldozer_compare(ws: Workspace, instances: list | None = None, steps: list | None = None) -> Reply:
     """Run the same steps on several Buldozers at once and return their windows side by side, labelled.
     Without steps it just captures them.  Use it for before/after or object-next-to-terrain views."""
     from concurrent.futures import ThreadPoolExecutor
@@ -487,10 +426,10 @@ STEP_TOOLS.update({
 
 #: name -> function, in the order the server lists them
 TOOLS = {f.__name__: f for f in (
-    find_files, model_animations, world_info, height_at, objects_in_area,
     buldozer_start, buldozer_stop, buldozer_list, buldozer_show_model, buldozer_set_controller, buldozer_set_rtm,
     buldozer_environment, buldozer_load_world, buldozer_camera, buldozer_view, buldozer_attach,
-    buldozer_edit_objects, buldozer_screenshot, buldozer_record, buldozer_run, check_animation, check_rtm, compare,
+    buldozer_edit_objects, buldozer_screenshot, buldozer_record, buldozer_run, buldozer_controllers,
+    buldozer_check_animation, buldozer_check_rtm, buldozer_compare,
 )}
 
 

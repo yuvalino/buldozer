@@ -23,13 +23,14 @@ __all__ = ["build_server", "main"]
 INSTRUCTIONS = """\
 buldozer drives the real engine viewer ("Buldozer") of DayZ: true materials, animations, live terrain edits.
 * Start a viewer with buldozer_start (slow: tens of seconds), reuse it, stop it with buldozer_stop when done.
-  mode "object" shows one model (buldozer_show_model, buldozer_set_controller, check_animation);
+  mode "object" shows one model (buldozer_show_model, buldozer_controllers, buldozer_set_controller,
+  buldozer_check_animation, buldozer_check_rtm);
   mode "terrain" loads a region of a world (buldozer_load_world, buldozer_edit_objects).
 * buldozer_camera aims the camera in either mode: eye position plus a target point, or yaw/pitch in degrees,
-  and an optional field of view in radians; buldozer_view reports where it is.
-* buldozer_screenshot / buldozer_record return pictures; buldozer_run does several steps in one call.
+  and an optional field of view in degrees; buldozer_view reports where it is.
+* buldozer_screenshot / buldozer_record return pictures; buldozer_run does several steps in one call;
+  buldozer_compare shows several viewers side by side.
 * buldozer_attach adds a viewer another buldozer process started (camera and pictures only).
-Cheap, text-only and needing no viewer: find_files, model_animations, world_info, height_at, objects_in_area.
 Coordinates are metres: x east, y up, z north.  Paths are game paths on the work drive such as
 dz\\structures\\residential\\houses\\house_1w01.p3d.
 """

@@ -92,12 +92,27 @@ def read_world(path) -> World:
 
     Raises ``OSError`` when the file cannot be read.
     """
-    from bisbox.depbo.wrp import DeWrp
+    from bisbox.depbo.wrp import DeWrp, WrpError
 
-    d = DeWrp()
-    code = d.wrp_Open(str(path))
+    messages: list[str] = []
+
+    def opened(source, **kw):
+        # bisbox's error text goes to ``messages``, never to stdout (the MCP server talks there)
+        d = DeWrp()
+        d.err_callback = lambda text: messages.append(text.strip()) or True
+        return d, d.wrp_Open(source, 0, d.err_callback, **kw)
+
+    d, code = opened(str(path))
+    if code == WrpError.RESIDUAL_BYTES:
+        # The viewer's own export (a 1WZD) ends its object list with an empty entry (name
+        # length 0) that still carries the 1WZD's extra dword; bisbox reads that entry without
+        # it and stops on the 4 bytes left over.  Read it again without them.
+        data = Path(path).read_bytes()
+        if data[:4] == b"1WZD" and len(data) >= 12 and data[-8:-4] == b"\0\0\0\0":
+            d, code = opened(data[:-4], name=str(path))
     if code:
-        raise OSError(f"cannot read terrain {path} (bisbox error {code})")
+        detail = "; ".join(m for m in messages if m)
+        raise OSError(f"cannot read terrain {path} (bisbox error {code}" + (f": {detail})" if detail else ")"))
     nx, nz = d.wrp_GetMapDimensionsPtr()
     cell = float(d.wrp_GetMapResolution())
     heights = np.frombuffer(d.wrp_get_elevations(), dtype=np.float32).reshape(nz, nx).copy()

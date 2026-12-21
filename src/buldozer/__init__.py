@@ -112,7 +112,7 @@ class BuldozerConfig:
     drive holding the unpacked game data, normally ``P:\\``); ``cfg`` an optional ``-cfg=`` file;
     ``profile`` the ``-profiles=`` folder, an absolute path (None: every link picks its own free
     ``<profile_root>\\viewer_<n>``); ``profile_root`` where those live (None:
-    ``BULDOZER_PROFILES``, else ``%LOCALAPPDATA%\\buldozer`` - never the work
+    ``BULDOZER_PROFILES``, else ``%LOCALAPPDATA%\\python-buldozer`` - never the work
     drive); ``size`` the client size in pixels; ``position`` the window's top-left corner on the
     desktop (None: wherever Windows puts it).
 
@@ -450,10 +450,10 @@ class _LinkBase:
         return self._script
 
     def set_view(self, position, *, look_at=None, yaw=None, pitch=None, roll: float = 0.0, fov=None):
-        """Put the viewer's camera at ``position`` (x, y, z metres; model space in the model
-        viewer) looking at ``look_at`` or along ``yaw`` (degrees clockwise from north) and
+        """Put the viewer's camera at ``position`` (x, y, z world metres; the model viewer
+        stands its model at about (512, 50, 512)) looking at ``look_at`` or along ``yaw`` (degrees clockwise from north) and
         ``pitch`` (degrees, negative looks down); ``fov`` in radians.  ``position`` may instead
-        be a ``renderer camera (an object with ``eye``, ``target`` and ``fov``)`` given alone (eye, target, field of view).  Without
+        be a camera object with ``position``, ``target`` and ``fov``, given alone.  Without
         an orientation the current one is kept.  Returns the :class:`View` now in force."""
         from .script import view_arguments
         pos, yaw, pitch, roll, fov = view_arguments(position, look_at, yaw, pitch, roll, fov, current=self.view)
