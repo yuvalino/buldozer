@@ -1,7 +1,7 @@
 """Script channel: messages, the channel against a stand-in script, profiles, cleanup, the mod.
 
-Live tests against the real viewer are opt-in (``BULDOZER_LIVE=1``) and need no picture,
-so they also run while the display is off; the one picture test skips when capture is blank.
+Live tests against the real viewer are opt-in (``BULDOZER_LIVE=1``); pictures come from vwin's
+frame copy, so every live test, the picture tests included, also runs while the display is off.
 """
 import math
 import os
@@ -653,10 +653,6 @@ def test_live_picture_follows_the_view():
         pytest.skip("vanilla model not on the work drive")
     link = _start("model", cfg)
     try:
-        try:
-            capture.grab(link.hwnd, max_size=160)
-        except capture.CaptureError:
-            pytest.skip("the viewer presents nothing (display off?)")
         link.show(HOUSE, timeout=90)
         editor = link.view()                                    # the viewer's own framing of the model
         a = link.screenshot(stable=True)

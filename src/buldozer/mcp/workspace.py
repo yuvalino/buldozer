@@ -62,12 +62,16 @@ class AttachedViewer:
         self.profile = info.profile
         self.script = info.channel()
         self._hwnd = 0
+        self._frames = None
 
     def is_alive(self) -> bool:
         return self.info.is_alive()
 
     def close(self) -> None:
         """Detach; the viewer keeps running (it belongs to whoever started it)."""
+        if self._frames is not None:
+            self._frames.close()
+            self._frames = None
 
     @property
     def hwnd(self) -> int:
@@ -80,9 +84,23 @@ class AttachedViewer:
                     break
         return self._hwnd
 
-    def screenshot(self, **kw):
+    @property
+    def frames(self):
+        """The viewer's vwin session, opened from this process (frames only)."""
+        if self._frames is None:
+            import vwin
+            try:
+                self._frames = vwin.connect(self.pid)
+            except vwin.VwinError as e:
+                raise WorkspaceError(f"cannot read the pictures of viewer {self.pid}: {e}") from None
+        return self._frames
+
+    def screenshot(self, *, stable: bool = False, timeout: float = 10.0, **kw):
         from .. import capture
-        return capture.grab(self.hwnd, **kw)
+        kw.setdefault("alive", self.is_alive)
+        if stable:
+            return capture.wait_stable(self.frames, timeout, **kw)
+        return capture.grab(self.frames, timeout=timeout, **kw)
 
     def set_view(self, position, *, look_at=None, yaw=None, pitch=None, roll=0.0, fov=None):
         from ..script import view_arguments

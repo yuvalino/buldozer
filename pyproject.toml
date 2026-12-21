@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Games/Entertainment",
     "Topic :: Multimedia :: Graphics :: Capture :: Screen Capture",
 ]
-dependencies = ["numpy>=1.24", "bisbox>=0.0.3", "vwin>=0.1.0", "mcp>=1.2", "pillow>=10"]
+dependencies = ["numpy>=1.24", "bisbox>=0.0.3", "vwin>=0.2.0", "mcp>=1.2", "pillow>=10"]
 
 [project.urls]
 Homepage = "https://github.com/yuvalino/buldozer"

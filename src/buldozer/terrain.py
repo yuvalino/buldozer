@@ -746,7 +746,7 @@ class TerrainLink(_LinkBase):
 
         def loading() -> bool | None:
             try:
-                img = capture.grab(self.hwnd, max_size=160)
+                img = capture.grab(self.frames, max_size=160, fresh=1, timeout=5.0, alive=self.is_alive)
             except capture.CaptureError:
                 self._check()
                 return None

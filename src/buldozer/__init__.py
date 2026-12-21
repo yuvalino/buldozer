@@ -133,12 +133,12 @@ class BuldozerConfig:
     the price of **the viewer moving the mouse pointer during those moments**.
     ``link.disturbance()`` reports what the viewer was seen doing to the desktop.
 
-    ``shim`` removes that trade-off with the optional ``vwin`` package: the viewer is started
-    inside a virtual window environment in which it believes it is active and owns the pointer,
-    while the real pointer and focus are out of its reach.  ``"auto"`` (default) uses vwin when
-    it is installed and the executable is the diagnostic viewer; ``True`` requires it;
-    ``False`` never uses it.  Only ``DayZDiag_x64.exe`` is ever shimmed - never the retail
-    game, which is protected by anti-cheat software.
+    vwin removes that trade-off: the viewer always runs inside its virtual window environment,
+    in which it believes it is active and owns the pointer while the real pointer and focus
+    are out of its reach.  vwin also copies the frames the viewer presents (``vwin.FRAMES``):
+    every picture this package takes comes from there, so pictures work while the window is
+    off-screen and while the display is off.  Only ``DayZDiag_x64.exe`` is ever run that way
+    - never the retail game, which is protected by anti-cheat software.
     """
 
     exe: Path
@@ -149,8 +149,6 @@ class BuldozerConfig:
     position: tuple[int, int] | None = None
     background: bool = True
     allow_focus: bool = False
-    shim: bool | str = "auto"
-    shim_flags: int | None = None           # vwin flag bits; None = the set observed to work
     settle: float = 2.5
     extra_args: list[str] = field(default_factory=list)
     profile_root: Path | None = None
@@ -281,40 +279,34 @@ class _LinkBase:
     def _before_launch(self) -> None:
         pass
 
-    #: the only executable that is ever shimmed (the retail game runs anti-cheat software)
+    #: the only executable that is ever run inside vwin (the retail game runs anti-cheat software)
     SHIM_EXE = "DayZDiag_x64.exe"
 
     def _shim_hook(self):
-        """The function that loads vwin into the suspended viewer, or None when not shimmed."""
-        want = self.config.shim
-        if want is False or want is None:
-            return None
+        """The function that loads vwin, with its frame copy, into the suspended viewer."""
         exe_name = Path(self.config.exe).name
-        allowed = exe_name.lower() == self.SHIM_EXE.lower()
-        try:
-            import vwin
-            usable = vwin.dll_path().is_file()
-        except ImportError:
-            vwin, usable = None, False
-        if want == "auto" and not (allowed and usable):
-            return None
-        if not allowed:
-            raise BuldozerError(f"shim: only {self.SHIM_EXE} may be shimmed, not {exe_name}")
-        if not usable:
-            raise BuldozerError("shim: the vwin package (with its DLL) is not installed")
+        if exe_name.lower() != self.SHIM_EXE.lower():
+            raise BuldozerError(f"only {self.SHIM_EXE} can be run as the viewer, not {exe_name}")
+        import vwin
+        if not vwin.dll_path().is_file():
+            raise BuldozerError(f"the vwin package is installed without its DLL ({vwin.dll_path()})")
+        if not hasattr(vwin, "FRAMES"):
+            raise BuldozerError("the installed vwin cannot copy frames: update vwin")
 
         def hook(process_handle):
             try:
-                flags = self.config.shim_flags if self.config.shim_flags is not None else vwin.DEFAULT
-                return vwin.attach(process_handle, allow=[self.SHIM_EXE], flags=flags)
+                return vwin.attach(process_handle, allow=[self.SHIM_EXE], flags=vwin.DEFAULT | vwin.FRAMES)
             except vwin.VwinError as e:
-                raise BuldozerError(f"shim: {e}") from e
+                raise BuldozerError(f"vwin: {e}") from e
         return hook
 
     @property
-    def shimmed(self) -> bool:
-        """True when the running viewer was started inside vwin."""
-        return self._proc is not None and self._proc.shim is not None
+    def frames(self):
+        """The viewer's vwin session: the source every picture is read from (``frame()``)."""
+        shim = self._proc.shim if self._proc is not None else None
+        if shim is None:
+            raise NotRunning("the viewer has not been launched")
+        return shim
 
     def _shim_report(self) -> dict:
         shim = self._proc.shim if self._proc is not None else None
@@ -388,8 +380,7 @@ class _LinkBase:
 
     def wait_ready(self, timeout: float = 30.0, *, picture: bool = True) -> None:
         """Block until the viewer has a window, answers its link (and the script channel, when
-        on) and is drawing.  With ``picture=False`` the drawing check is skipped, so a viewer can
-        be used while the display is off (it then presents nothing and capture fails)."""
+        on) and is drawing.  With ``picture=False`` the drawing check is skipped."""
         from . import _win32, capture
         deadline = time.monotonic() + timeout
         self._check()
@@ -410,12 +401,15 @@ class _LinkBase:
         while picture:
             self._check()
             try:
-                capture.grab(self.hwnd, max_size=320)
-                break
+                if not capture.is_blank(capture.grab(self.frames, max_size=320, fresh=1,
+                                                     timeout=max(1.0, deadline - time.monotonic()),
+                                                     alive=self.is_alive)):
+                    break
             except capture.CaptureError:
-                if time.monotonic() >= deadline:
-                    raise Timeout(f"the viewer drew nothing within {timeout:.0f} s") from None
-                time.sleep(0.25)
+                pass
+            if time.monotonic() >= deadline:
+                raise Timeout(f"the viewer drew nothing within {timeout:.0f} s")
+            time.sleep(0.25)
         self.ready_time = time.monotonic() - self.launch_time
 
     def _wake(self, seconds: float | None = None, exact: bool = False) -> None:
@@ -498,32 +492,31 @@ class _LinkBase:
 
     # -- capture --------------------------------------------------------------------------
     def screenshot(self, *, stable: bool = False, timeout: float = 10.0, **kw) -> np.ndarray:
-        """The viewer's picture as ``H x W x 3`` uint8.  ``stable=True`` waits for it to settle."""
+        """The viewer's next frame as ``H x W x 3`` uint8, drawn after this call started.
+        ``stable=True`` waits for the picture to settle (textures still streaming in)."""
         from . import capture
         self._check()
-        if not self.hwnd:
-            raise NotRunning("the viewer has no window yet (call wait_ready)")
+        kw.setdefault("alive", self.is_alive)
         try:
             if stable:
-                return capture.wait_stable(self.hwnd, timeout, **kw)
-            return capture.grab(self.hwnd, **kw)
+                return capture.wait_stable(self.frames, timeout, **kw)
+            return capture.grab(self.frames, timeout=timeout, **kw)
         except capture.CaptureError as e:
             self._check()
             raise BuldozerError(f"capture failed: {e}") from None
 
     def record(self, seconds: float, fps: float = 10, **kw):
-        """Record the window for ``seconds``; returns a :class:`capture.Recording`."""
-        from . import capture
-        self._check()
-        rec = capture.Recorder(self.hwnd, fps=fps, **kw).start()
+        """Record the viewer's frames for ``seconds``; returns a :class:`capture.Recording`."""
+        rec = self.recorder(fps=fps, **kw).start()
         time.sleep(seconds)
         return rec.stop()
 
     def recorder(self, fps: float = 10, **kw):
-        """A not yet started :class:`capture.Recorder` for this window (``with link.recorder() as r:``)."""
+        """A not yet started :class:`capture.Recorder` of this viewer (``with link.recorder() as r:``)."""
         from . import capture
         self._check()
-        return capture.Recorder(self.hwnd, fps=fps, **kw)
+        kw.setdefault("alive", self.is_alive)
+        return capture.Recorder(self.frames, fps=fps, **kw)
 
     # -- logs -----------------------------------------------------------------------------
     def _prune_logs(self) -> None:

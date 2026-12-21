@@ -44,9 +44,8 @@ def buldozer_controllers(ws: Workspace, model: str) -> Reply:
 
 
 def _shot(ws: Workspace, inst, name: str, reply: Reply | None = None, settle: bool = True) -> Reply:
-    """Capture the instance's window into the reply, with its status line."""
-    from .. import capture
-    img = capture.wait_stable(inst.link.hwnd) if settle else inst.link.screenshot()
+    """The instance's next settled frame in the reply, with its status line."""
+    img = inst.link.screenshot(stable=True) if settle else inst.link.screenshot()
     reply = reply or Reply()
     reply.data.update(inst.status())
     return reply.add_image(img, ws.out_path(f"{inst.id}_{name}"), ws.inline_max)
@@ -295,7 +294,6 @@ def buldozer_run(ws: Workspace, steps: list, buldozer: str | None = None, captur
     after the final step, "each" returns one labelled sheet with a frame per step, "none" returns none."""
     inst = ws.get(buldozer)
     frames, labels, log = [], [], []
-    from .. import capture as cap
     with inst.lock:
         for i, step in enumerate(steps):
             step = dict(step)
@@ -307,7 +305,7 @@ def buldozer_run(ws: Workspace, steps: list, buldozer: str | None = None, captur
             log.append({"step": i, "tool": name, **{k: v for k, v in out.data.items()
                                                     if k not in ("buldozer", "mode", "alive")}})
             if capture == "each":
-                frames.append(cap.wait_stable(inst.link.hwnd))
+                frames.append(inst.link.screenshot(stable=True))
                 labels.append(f"{i}: {name} " + " ".join(f"{k}={v}" for k, v in step.items())[:40])
         r = Reply({"steps": log})
         if capture == "each" and frames:
@@ -356,7 +354,6 @@ def buldozer_check_animation(ws: Workspace, model: str, controller: str | None =
         raise WorkspaceError(f"{model} has no controller {controller!r}; it has: "
                              f"{[c['controller'] for c in info['controllers']] or 'none'}")
     inst = ws.get(buldozer, "object")
-    from .. import capture as cap
     frames, labels, ranges = [], [], {}
     t0 = time.perf_counter()
     with inst.lock:
@@ -366,7 +363,7 @@ def buldozer_check_animation(ws: Workspace, model: str, controller: str | None =
         for c in ctls:
             for v in np.linspace(c["min"], c["max"], max(2, int(steps))):
                 lo, hi = inst.link.set_controller(c["controller"], float(v))
-                frames.append(cap.wait_stable(inst.link.hwnd))
+                frames.append(inst.link.screenshot(stable=True))
                 labels.append(f"{c['controller']} = {v:.2f}")
             ranges[c["controller"]] = [lo, hi]
             inst.link.set_controller(c["controller"], float(c["min"]))      # leave it at rest
@@ -381,7 +378,6 @@ def buldozer_check_animation(ws: Workspace, model: str, controller: str | None =
 def buldozer_check_rtm(ws: Workspace, model: str, rtm: str, steps: int = 6, buldozer: str | None = None) -> Reply:
     """Show a model in Buldozer with a skeletal animation file and return its poses across the animation."""
     inst = ws.get(buldozer, "object")
-    from .. import capture as cap
     frames, labels = [], []
     with inst.lock:
         if inst.model != model:
@@ -390,7 +386,7 @@ def buldozer_check_rtm(ws: Workspace, model: str, rtm: str, steps: int = 6, buld
         inst.link.set_rtm(rtm)
         for p in np.linspace(0.0, 1.0, max(2, int(steps))):
             inst.link.set_phase(float(p))
-            frames.append(cap.wait_stable(inst.link.hwnd))
+            frames.append(inst.link.screenshot(stable=True))
             labels.append(f"phase {p:.2f}")
         inst.state["rtm"] = rtm
     return Reply({**inst.status(), "frames": len(frames)}).add_image(
@@ -401,7 +397,6 @@ def buldozer_compare(ws: Workspace, instances: list | None = None, steps: list |
     """Run the same steps on several Buldozers at once and return their windows side by side, labelled.
     Without steps it just captures them.  Use it for before/after or object-next-to-terrain views."""
     from concurrent.futures import ThreadPoolExecutor
-    from .. import capture as cap
     insts = [ws.get(i) for i in (instances or list(ws.instances))]
     if not insts:
         raise WorkspaceError("no Buldozer is running")
@@ -410,7 +405,7 @@ def buldozer_compare(ws: Workspace, instances: list | None = None, steps: list |
         if steps:
             buldozer_run(ws, steps, buldozer=inst.id, capture="none")
         with inst.lock:
-            return cap.wait_stable(inst.link.hwnd)
+            return inst.link.screenshot(stable=True)
     with ThreadPoolExecutor(max_workers=len(insts)) as ex:
         frames = list(ex.map(one, insts))
     labels = [f"{i.id}: {i.model or i.world or i.mode}" for i in insts]

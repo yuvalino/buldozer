@@ -1,16 +1,13 @@
-"""Screenshots and recordings of one viewer window, as numpy RGB arrays.
+"""Pictures and recordings of a viewer, as numpy RGB arrays.
 
-Needs nothing but ctypes and numpy.  Pillow (GIF) and ffmpeg (MP4) are used when present.
+Every picture is a frame the viewer itself presented, copied inside the viewer by vwin before
+it reaches the screen (``vwin.FRAMES``).  So capture works while the window is covered, parked
+off-screen or hidden, and while the display is off; nothing is read from the screen.
 
-Capture methods (see docs/formats/buldozer.md for which one the viewer needs):
+A *source* is anything with vwin's ``frame(timeout, fresh, alive)`` method: the viewer's vwin
+session (``link.frames``, or ``vwin.connect(pid)`` for a viewer another process started).
 
-* ``"print"``  - ``PrintWindow`` with the "render full content" flag; works while the window is
-  covered by other windows and does not need the window to be in front;
-* ``"screen"`` - copy of the window's client rectangle from the screen; the window must be
-  visible and unobscured.
-
-``grab`` tries them in that order and remembers per window which one produced a picture.
-A capture that is a single colour counts as failed.
+Pillow (GIF) and ffmpeg (MP4) are used when present.
 """
 from __future__ import annotations
 
@@ -26,36 +23,27 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["grab", "wait_stable", "save_png", "contact_sheet", "label", "resize", "Recorder", "Recording",
-           "CaptureError", "is_blank", "difference"]
+__all__ = ["grab", "to_rgb", "wait_stable", "save_png", "contact_sheet", "label", "resize", "Recorder",
+           "Recording", "CaptureError", "is_blank", "difference"]
 
 
 class CaptureError(RuntimeError):
     pass
 
 
-_METHOD: dict[int, str] = {}        # hwnd -> method that worked
 _gdi_lock = threading.Lock()
 
 
 def _libs():
+    """user32 and gdi32, for drawing label text (no capture happens through them)."""
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
     H = wt.HANDLE
     for dll, name, res, args in [
-        (user32, "GetDC", H, [wt.HWND]), (user32, "ReleaseDC", ctypes.c_int, [wt.HWND, H]),
-        (user32, "GetClientRect", wt.BOOL, [wt.HWND, ctypes.POINTER(wt.RECT)]),
-        (user32, "GetWindowRect", wt.BOOL, [wt.HWND, ctypes.POINTER(wt.RECT)]),
-        (user32, "ClientToScreen", wt.BOOL, [wt.HWND, ctypes.POINTER(wt.POINT)]),
-        (user32, "PrintWindow", wt.BOOL, [wt.HWND, H, wt.UINT]),
-        (user32, "IsWindow", wt.BOOL, [wt.HWND]), (user32, "IsIconic", wt.BOOL, [wt.HWND]),
         (user32, "DrawTextW", ctypes.c_int, [H, wt.LPCWSTR, ctypes.c_int, ctypes.POINTER(wt.RECT), wt.UINT]),
-        (user32, "SetThreadDpiAwarenessContext", ctypes.c_void_p, [ctypes.c_void_p]),
         (gdi32, "CreateCompatibleDC", H, [H]), (gdi32, "DeleteDC", wt.BOOL, [H]),
         (gdi32, "CreateDIBSection", H, [H, ctypes.c_void_p, wt.UINT, ctypes.POINTER(ctypes.c_void_p), H, wt.DWORD]),
         (gdi32, "SelectObject", H, [H, H]), (gdi32, "DeleteObject", wt.BOOL, [H]),
-        (gdi32, "BitBlt", wt.BOOL, [H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, H, ctypes.c_int,
-                                    ctypes.c_int, wt.DWORD]),
         (gdi32, "GdiFlush", wt.BOOL, []), (gdi32, "SetTextColor", wt.DWORD, [H, wt.DWORD]),
         (gdi32, "SetBkMode", ctypes.c_int, [H, ctypes.c_int]),
         (gdi32, "CreateFontW", H, [ctypes.c_int] * 5 + [wt.DWORD] * 8 + [wt.LPCWSTR]),
@@ -73,7 +61,7 @@ class _BITMAPINFOHEADER(ctypes.Structure):
 
 
 class _Surface:
-    """A top-down 32-bit DIB section selected into a memory DC."""
+    """A top-down 32-bit DIB section selected into a memory DC (for drawing text)."""
 
     def __init__(self, user32, gdi32, w: int, h: int):
         self.gdi32, self.w, self.h = gdi32, w, h
@@ -83,7 +71,7 @@ class _Surface:
         self.bmp = gdi32.CreateDIBSection(self.dc, ctypes.byref(bi), 0, ctypes.byref(self.bits), None, 0)
         if not self.bmp or not self.bits:
             gdi32.DeleteDC(self.dc)
-            raise CaptureError("cannot create a capture bitmap")
+            raise CaptureError("cannot create a bitmap")
         self.old = gdi32.SelectObject(self.dc, self.bmp)
 
     def rgb(self) -> np.ndarray:
@@ -95,6 +83,35 @@ class _Surface:
         self.gdi32.SelectObject(self.dc, self.old)
         self.gdi32.DeleteObject(self.bmp)
         self.gdi32.DeleteDC(self.dc)
+
+
+#: DXGI formats a frame can come in: 8-bit RGBA and BGRA (UNORM, sRGB, typeless)
+_RGBA = {27, 28, 29}
+_BGRA = {87, 88, 90, 91, 92, 93}
+
+
+def to_rgb(frame) -> np.ndarray:
+    """A vwin ``Frame`` as ``H x W x 3`` uint8 RGB (the bytes are already display colours)."""
+    w, h, stride, fmt = frame.width, frame.height, frame.stride, frame.format
+    if fmt not in _RGBA | _BGRA:
+        raise CaptureError(f"the viewer draws in DXGI format {fmt}, which is not supported")
+    px = np.frombuffer(frame.data, dtype=np.uint8, count=h * stride).reshape(h, stride)[:, :w * 4].reshape(h, w, 4)
+    return np.ascontiguousarray(px[:, :, :3] if fmt in _RGBA else px[:, :, 2::-1])
+
+
+def grab(source, *, max_size: int | None = None, timeout: float = 10.0, fresh: int = 2, alive=None) -> np.ndarray:
+    """The next frame the viewer presents, as ``H x W x 3`` uint8 RGB.
+
+    With ``fresh=2`` (default) the frame was drawn entirely after this call started, so a
+    change made just before (a camera move, an edit) is in it.  Raises :class:`CaptureError`.
+    """
+    try:
+        frame = source.frame(timeout=timeout, fresh=fresh, alive=alive)
+    except CaptureError:
+        raise
+    except Exception as e:  # noqa: BLE001 - vwin.VwinError, a closed session
+        raise CaptureError(str(e)) from None
+    return resize(to_rgb(frame), max_size)
 
 
 def is_blank(image: np.ndarray) -> bool:
@@ -129,101 +146,19 @@ def resize(image: np.ndarray, max_size: int | None) -> np.ndarray:
     return np.ascontiguousarray(image[ys][:, xs])
 
 
-def _grab_once(hwnd, method: str, client_only: bool) -> np.ndarray:
-    user32, gdi32 = _libs()
-    if not user32.IsWindow(hwnd):
-        raise CaptureError("the window is gone")
-    old_ctx = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))   # per-monitor v2: real pixels
-    try:
-        rect = wt.RECT()
-        if client_only:
-            user32.GetClientRect(hwnd, ctypes.byref(rect))
-        else:
-            user32.GetWindowRect(hwnd, ctypes.byref(rect))
-        w, h = rect.right - rect.left, rect.bottom - rect.top
-        if w <= 0 or h <= 0:
-            raise CaptureError("the window has no area (minimised?)")
-        with _gdi_lock:
-            surf = _Surface(user32, gdi32, w, h)
-            try:
-                if method == "print":
-                    PW_CLIENTONLY, PW_RENDERFULLCONTENT = 1, 2
-                    flags = PW_RENDERFULLCONTENT | (PW_CLIENTONLY if client_only else 0)
-                    if not user32.PrintWindow(hwnd, surf.dc, flags):
-                        raise CaptureError("PrintWindow failed")
-                elif method == "screen":
-                    # a copy of the screen shows whatever is on top: only trust it when the
-                    # window is the foreground window (otherwise we would return, and leak, a
-                    # picture of some other application)
-                    user32.GetForegroundWindow.restype = wt.HWND
-                    if user32.GetForegroundWindow() != hwnd:
-                        raise CaptureError("screen capture needs the window in front")
-                    pt = wt.POINT(0, 0)
-                    if client_only:
-                        user32.ClientToScreen(hwnd, ctypes.byref(pt))
-                    else:
-                        pt = wt.POINT(rect.left, rect.top)
-                    screen = user32.GetDC(None)
-                    try:
-                        SRCCOPY, CAPTUREBLT = 0x00CC0020, 0x40000000
-                        if not gdi32.BitBlt(surf.dc, 0, 0, w, h, screen, pt.x, pt.y, SRCCOPY | CAPTUREBLT):
-                            raise CaptureError("BitBlt from the screen failed")
-                    finally:
-                        user32.ReleaseDC(None, screen)
-                else:
-                    raise ValueError(f"unknown capture method {method!r}")
-                return surf.rgb()
-            finally:
-                surf.close()
-    finally:
-        if old_ctx:
-            user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old_ctx))
-
-
-def grab(hwnd, *, client_only: bool = True, max_size: int | None = None, method: str | None = None) -> np.ndarray:
-    """One frame of the window as ``H x W x 3`` uint8 RGB.
-
-    ``method`` forces ``"print"`` or ``"screen"``; by default the method that last worked for
-    this window is used, starting with ``"print"``.  Raises :class:`CaptureError` when every
-    method returns a single-colour picture.
-    """
-    hwnd = int(hwnd)
-    order = [method] if method else [_METHOD.get(hwnd, "print")]
-    if not method:
-        order += [m for m in ("print", "screen") if m not in order]
-    last: Exception | None = None
-    for m in order:
-        try:
-            img = _grab_once(hwnd, m, client_only)
-        except CaptureError as e:
-            last = e
-            continue
-        if is_blank(img):
-            last = CaptureError(f"capture method {m!r} returned a single colour")
-            continue
-        _METHOD[hwnd] = m
-        return resize(img, max_size)
-    raise last or CaptureError("capture failed")
-
-
-def method_for(hwnd) -> str | None:
-    """The capture method ``grab`` settled on for this window."""
-    return _METHOD.get(int(hwnd))
-
-
-def wait_stable(hwnd, timeout: float = 10.0, tolerance: float = 0.002, *, interval: float = 0.15,
+def wait_stable(source, timeout: float = 10.0, tolerance: float = 0.002, *, interval: float = 0.15,
                 **kw) -> np.ndarray:
     """Grab until two consecutive frames differ in less than ``tolerance`` of their pixels.
 
     Returns the last frame.  If the picture never settles (animated scene) the last frame is
-    returned once ``timeout`` has passed; a window that cannot be captured at all raises.
+    returned once ``timeout`` has passed; a viewer that presents nothing raises.
     """
     deadline = time.monotonic() + timeout
     prev = None
     err: Exception | None = None
     while True:
         try:
-            cur = grab(hwnd, **kw)
+            cur = grab(source, timeout=max(1.0, deadline - time.monotonic()), **kw)
         except CaptureError as e:
             cur, err = None, e
         if cur is not None and prev is not None and difference(prev, cur) < tolerance:
@@ -389,10 +324,10 @@ class Recording:
 
 
 class Recorder:
-    """Grabs a window at a fixed rate on a background thread."""
+    """Grabs a viewer's frames at a fixed rate on a background thread."""
 
-    def __init__(self, hwnd, fps: float = 10, max_size: int | None = 640, **grab_kw):
-        self.hwnd, self.fps, self.max_size, self._kw = int(hwnd), float(fps), max_size, grab_kw
+    def __init__(self, source, fps: float = 10, max_size: int | None = 640, **grab_kw):
+        self.source, self.fps, self.max_size, self._kw = source, float(fps), max_size, grab_kw
         self.frames: list[np.ndarray] = []
         self.times: list[float] = []
         self.dropped = 0
@@ -412,7 +347,7 @@ class Recorder:
         n = 0
         while not self._stop.is_set():
             try:
-                img = grab(self.hwnd, max_size=self.max_size, **self._kw)
+                img = grab(self.source, max_size=self.max_size, fresh=1, **self._kw)
             except CaptureError:
                 self.dropped += 1
             else:

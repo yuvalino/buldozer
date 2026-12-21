@@ -31,12 +31,12 @@ viewer kind; it is described at the end.
 
 | Rule | Evidence |
 |---|---|
-| `PrintWindow(hwnd, dc, PW_CLIENTONLY \| PW_RENDERFULLCONTENT)` returns the viewer's Direct3D picture | 1280 x 720 frames, std-dev 40-60, checked by eye |
-| it works while the window is covered by other windows, while it is not the foreground window, and while it is fully transparent (layered, alpha 0) and off-screen | all showcase pictures were taken that way |
-| it returns a single colour when the window is off-screen, **not** layered and not active (the viewer stops presenting) | 14 consecutive blank frames; fixed by making the window layered |
-| it returns a single colour for a viewer on another (non-input) desktop, as do `PrintWindow` without the flag and a copy from the window's DC | `CreateDesktop` experiment: all three 0.0 std-dev, with and without the layered style |
-| a copy of the screen rectangle shows whatever is on top, i.e. another application when the viewer is covered | happened once; `grab` now refuses that method unless the viewer is the foreground window |
-| the OS window-capture API was not tried | not needed |
+| every picture is a frame the viewer presented, copied inside the viewer by vwin (`vwin.FRAMES`) at `IDXGISwapChain::Present`, before Windows decides whether it reaches the screen | `capture.grab(link.frames)`; the window is never read |
+| the viewer (1.30) makes one D3D11 swap chain: 1280 x 720, `B8G8R8A8_UNORM_SRGB` (91), one sample, `DXGI_SWAP_EFFECT_DISCARD`, one buffer, windowed; it presents with sync interval 1 | the frame hook's own log of the swap chain description |
+| while the display is off Windows drops the viewer's frames (blt-model `Present` blocks about 30 ms and the window shows nothing), but the viewer keeps rendering complete frames, and they follow the script camera | the full live suite (45 tests) and terrain pictures taken with the console display state off throughout |
+| window capture (`PrintWindow`, a copy of the screen or the window's DC) returns a single colour while the display is off, for a viewer on another desktop, and for an off-screen window that is not layered and not active | earlier experiments; window capture was removed for that reason |
+| a copy costs 1-4 ms at 1280 x 720 and happens only when a frame is asked for; the viewer keeps its frame rate | hook timings |
+| replacing the DXGI factory's `CreateSwapChain` slots (even with a function that only calls the original) stops the model viewer from reporting swapped models after the first: `show()` times out on "showing the model" | same model sequence with and without that hook: 2 of 4 against 4 of 4; vwin hooks `Present` only |
 | after "model on screen" the first frames show the model untextured and white-ish; textures arrive within about a second | contact sheets; use `screenshot(stable=True)` |
 | after a world load the exposure is blown out for about 3 s | frame mean 243 falling to 175 |
 | Steam's overlay toast appears bottom-right for the first seconds of a run | visible in early screenshots |
@@ -207,8 +207,8 @@ terrain link's cursor record moves only x and z; the model link has no camera at
 
 | Rule | Evidence |
 |---|---|
-| while the console display is off (monitor asleep) the viewer presents nothing: capture returns a single colour and `wait_ready()` times out on "drew nothing"; `wait_ready(picture=False)` is for that case | display state off during all channel runs |
-| **not yet verified**: that the picture follows the script camera, and texture / detail loading around a camera far from the cursor | display off; `test_live_picture_follows_the_view` skips |
+| while the console display is off (monitor asleep) the viewer still renders; its frames are read through vwin (see Capture) | display state off during all channel runs |
+| the picture follows the script camera in both viewers, and the terrain viewer draws ground and objects around a camera far from the cursor | `test_live_picture_follows_the_view`; terrain pictures from five set views, display off |
 
 ### Protocol (version 1)
 

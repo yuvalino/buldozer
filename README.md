@@ -123,8 +123,10 @@ The view is put back after every `show()`.
 
 ## Pictures and recordings
 
-`screenshot()` captures the viewer's window, also while it is covered or
-parked off-screen. `record()` and `recorder()` capture a series of frames, saved
+`screenshot()` returns the next frame the viewer presents. vwin copies it inside the
+viewer before it reaches the screen, so pictures work while the window is covered or parked
+off-screen, and while the display is off. `record()` and `recorder()` capture a series of
+frames, saved
 as MP4 when ffmpeg is installed and as a GIF otherwise. `capture.contact_sheet()`
 lays frames out in a grid with labels.
 
@@ -177,8 +179,8 @@ An inactive viewer can show freshly loaded objects without textures, so the
 viewer runs inside vwin: a virtual window environment where it believes it is
 active and owns the pointer, while your real pointer and focus stay out of its
 reach. Only `DayZDiag_x64.exe` is ever run that way, never the retail game.
-Setting `config.shim = False` turns it off. `link.disturbance()` reports what the
-viewer was seen doing to the desktop.
+vwin is also where every picture comes from, so it is always on.
+`link.disturbance()` reports what the viewer was seen doing to the desktop.
 
 ## What the viewer does and does not do
 
@@ -190,8 +192,6 @@ each message does, what it ignores, and what makes it crash. The main limits:
   goes through the script;
 * the ground is only drawn when the map's corner cells have ground materials,
   which `load_world` takes care of;
-* while the display is off, the viewer draws nothing, so there is nothing to
-  capture.
 
 ## Tests
 

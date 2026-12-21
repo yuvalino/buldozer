@@ -70,9 +70,9 @@ def model_part(show: Showcase, cfg: BuldozerConfig, timings: dict) -> None:
         timings["first_model_seconds"] = round(first, 2)
         show.add("01_model_first_frame.png", img, "A vanilla model in the viewer",
                  "The viewer was started in model mode in the background and sent house_1w01.p3d through shared "
-                 "memory; this is its window captured with PrintWindow while invisible and off the task bar.",
+                 "memory; this is a frame vwin copied inside the viewer, its window off-screen.",
                  ["ObjectLink(cfg).launch()", "wait_ready()", f"show({HOUSE!r})", "screenshot(stable=True)"],
-                 time.monotonic() - t0, capture_method=capture.method_for(link.hwnd))
+                 time.monotonic() - t0)
 
         t = time.monotonic()
         frames, labels, each = [], [], []
