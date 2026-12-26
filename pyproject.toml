@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "buldozer"
-version = "0.0.3"
+version = "0.0.4"
 description = "Drive Bohemia's editor viewer (Buldozer) from Python: load terrains, show models, move the camera, take pictures"
 readme = "README.md"
 requires-python = ">=3.11"
