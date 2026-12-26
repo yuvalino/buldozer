@@ -27,10 +27,11 @@ buldozer drives the real engine viewer ("Buldozer") of DayZ: true materials, ani
   buldozer_check_animation, buldozer_check_rtm);
   mode "terrain" loads a region of a world (buldozer_load_world, buldozer_edit_objects).
 * buldozer_camera aims the camera in either mode: eye position plus a target point, or yaw/pitch in degrees,
-  and an optional field of view in degrees; buldozer_view reports where it is.
+  and an optional field of view in degrees; buldozer_view reports where it is.  Its heights count from the ground
+  (postype "agl") unless postype says otherwise; every other height, in and out, is a world height (postype "asl").
 * buldozer_screenshot / buldozer_record return pictures; buldozer_run does several steps in one call;
   buldozer_compare shows several viewers side by side.
-* buldozer_attach adds a viewer another buldozer process started (camera and pictures only).
+* buldozer_attach adds a viewer another buldozer process started (camera, pictures and, in terrain mode, the environment).
 Coordinates are metres: x east, y up, z north.  Paths are game paths on the work drive such as
 dz\\structures\\residential\\houses\\house_1w01.p3d.
 """

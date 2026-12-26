@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import BuldozerError, Lost, NotRunning, ProtocolMismatch, Timeout, Unsupported, _LinkBase  # noqa: F401
+from .scene import check_postype
 
 __all__ = [
     "encode", "decode", "to_matrix", "from_matrix", "T_DTYPE", "S_DTYPE", "C_DTYPE", "R_DTYPE",
@@ -544,6 +545,7 @@ class TerrainLink(_LinkBase):
         """
         for r in records:
             self.send_bytes(encode(r))
+        self._ground_edited = True
 
     def send_bytes(self, data: bytes) -> None:
         from . import _win32
@@ -633,7 +635,8 @@ class TerrainLink(_LinkBase):
         whole heightfield always goes over (it is small), only objects are cropped.
         ``progress(stage, done, total)`` is called while sending.  With ``wait`` the call
         returns when the viewer has left its loading screen (it sends nothing when it is done,
-        so this is read off the picture).  Returns counts and timings.
+        so this is read off the picture).  Returns counts and timings.  A load drops the lighting:
+        set the weather, date and lighting again after it.
 
         With ``region`` only the ground materials within ``texture_margin`` metres of it are
         registered (each costs the viewer several milliseconds; a whole world takes minutes),
@@ -648,6 +651,8 @@ class TerrainLink(_LinkBase):
         # Observed: the viewer must be awake while it loads and asleep afterwards - a load done
         # asleep, or a viewer kept awake after it, shows the objects as untextured boxes.
         self._wake(timeout)
+        if self.config.script and self.script.is_up():
+            self.script.request("env.fresh")
         t0 = time.monotonic()
         heights = np.asarray(world.heights, dtype="<f4")
         nz, nx = heights.shape
@@ -805,18 +810,20 @@ class TerrainLink(_LinkBase):
         """Give one land cell another registered ground texture."""
         self.send(CellRecord(SET_TEXTURE, int(x), int(z), 0.0, int(texture_id)))
 
-    def set_camera(self, position, target=None):
+    def set_camera(self, position, target=None, postype: str = "agl"):
         """Put the viewer's cursor/camera at ``position`` = ``(x, z)`` or ``(x, y, z)`` metres.
 
         The terrain link only honours x and z: the viewer keeps its own height above ground and
         its own orientation (see docs/formats/buldozer.md).  With a ``target`` this goes through
-        the script channel instead (:meth:`set_view`, ``position`` must then be ``(x, y, z)``)
-        and returns its :class:`View`; without the channel it raises :class:`Unsupported`.
+        the script channel instead (:meth:`set_view`, ``position`` must then be ``(x, y, z)``,
+        its height and the target's counted as ``postype`` says) and returns its :class:`View`;
+        without the channel it raises :class:`Unsupported`.  Without a target ``postype`` has no effect.
         """
+        postype = check_postype(postype)
         if target is not None:
             p = [float(v) for v in position]
             if self.config.script and self._proc is not None and len(p) == 3 and self.script.is_up():
-                return self.set_view(p, look_at=target)
+                return self.set_view(p, look_at=target, postype=postype)
             raise Unsupported("the terrain link cannot aim the camera: the cursor record only carries x and z "
                               "(the script channel can, with a position (x, y, z))")
         p = [float(v) for v in position]

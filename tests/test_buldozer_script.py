@@ -545,7 +545,7 @@ def _close(link):
 
 
 def _round_trip(link, pos, yaw, pitch, fov):
-    v = link.set_view(pos, yaw=yaw, pitch=pitch, fov=fov)
+    v = link.set_view(pos, yaw=yaw, pitch=pitch, fov=fov, postype="asl")
     g = link.view()
     for got in (v, g):
         assert got.owner == "script"
@@ -569,7 +569,7 @@ def test_live_script_channel(kind):
         _round_trip(link, (1234.5, 87.25, 2345.75), 135.0, -20.0, 0.9)
         _round_trip(link, (-3.0, 2.0, -8.0), -60.0, -89.0, 0.6)
         if kind == "terrain":
-            v = link.set_camera((100.0, 50.0, 100.0), (100.0, 0.0, 150.0))
+            v = link.set_camera((100.0, 50.0, 100.0), (100.0, 0.0, 150.0), postype="asl")
             assert v.yaw == pytest.approx(0, abs=0.01) and v.pitch == pytest.approx(-45, abs=0.01)
         rel = link.release_view()
         assert "does not return" in rel["note"] and link.view().owner == "editor"
@@ -607,7 +607,7 @@ def test_live_two_viewers_and_cleanup():
         b = _start("model", cfg)
         try:
             assert a.profile != b.profile
-            a.set_view((10.0, 20.0, 30.0), yaw=10.0, pitch=-5.0)
+            a.set_view((10.0, 20.0, 30.0), yaw=10.0, pitch=-5.0, postype="asl")
             b.set_view((1.0, 2.0, 3.0), yaw=-170.0, pitch=15.0)
             assert a.view().position == pytest.approx((10, 20, 30), abs=0.01)
             assert b.view().position == pytest.approx((1, 2, 3), abs=0.01)
@@ -657,8 +657,8 @@ def test_live_picture_follows_the_view():
         editor = link.view()                                    # the viewer's own framing of the model
         a = link.screenshot(stable=True)
         p = editor.position
-        b = link.shoot(p, yaw=editor.yaw + 180.0, pitch=editor.pitch, fov=0.9)   # turned round
-        c = link.shoot(p, yaw=editor.yaw, pitch=editor.pitch, fov=0.9)
+        b = link.shoot(p, yaw=editor.yaw + 180.0, pitch=editor.pitch, fov=0.9, postype="asl")   # turned round
+        c = link.shoot(p, yaw=editor.yaw, pitch=editor.pitch, fov=0.9, postype="asl")
         assert capture.difference(a, b) > 0.05 and capture.difference(b, c) > 0.05
     finally:
         _close(link)

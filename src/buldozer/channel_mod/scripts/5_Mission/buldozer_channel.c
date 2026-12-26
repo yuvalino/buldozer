@@ -22,6 +22,7 @@ class BuldozerChannel
 	int m_Handled;
 	float m_Fov;
 	bool m_HadCam;
+	bool m_Lit;                // a lighting file was loaded through this channel
 	Camera m_Cam;              // the engine clears this reference when the camera goes away
 
 	void BuldozerChannel()
@@ -32,6 +33,7 @@ class BuldozerChannel
 		m_Handled = 0;
 		m_Fov = -1;
 		m_HadCam = false;
+		m_Lit = false;
 		WriteReady();
 	}
 
@@ -256,11 +258,127 @@ class BuldozerChannel
 			args.Get("date").Split(" ", d);
 			if (d.Count() != 5)
 				return "date needs y m d h min";
+			FirstLight(args);
 			GetGame().GetWorld().SetDate(d.Get(0).ToInt(), d.Get(1).ToInt(), d.Get(2).ToInt(), d.Get(3).ToInt(), d.Get(4).ToInt());
 			res.Insert("date " + args.Get("date"));
 			return "";
 		}
+		if (verb == "env.weather")
+			return EnvWeather(args, res);
+		if (verb == "env.lighting")
+		{
+			if (!args.Contains("path") || args.Get("path") == "")
+				return "missing path";
+			if (!FileExist(args.Get("path")))
+				return "no file " + args.Get("path");
+			GetGame().GetWorld().LoadNewLightingCfg(args.Get("path"));
+			m_Lit = true;
+			res.Insert("path " + args.Get("path"));
+			return "";
+		}
+		if (verb == "env.fresh")
+		{
+			m_Lit = false;                      // a world is about to load, which drops the lighting
+			return "";
+		}
+		if (verb == "ground")
+			return Ground(args, res);
 		return "unknown verb " + verb;
+	}
+
+	// ---- weather ------------------------------------------------------------------------
+	// Set one phenomenon if the request names it, at once and for good, then report it.  With
+	// "hold" one that is not named is pinned where it is, or the engine would go on changing it.
+	static void Phenomenon(WeatherPhenomenon p, string name, float top, map<string, string> args, TStringArray res)
+	{
+		if (!p)
+			return;
+		if (args.Contains(name))
+		{
+			p.SetLimits(0, top);
+			p.Set(args.Get(name).ToFloat(), 0, 1000000);
+		}
+		else if (args.Contains("hold"))
+		{
+			p.Set(p.GetActual(), 0, 1000000);
+		}
+		res.Insert(name + " " + Num(p.GetActual()));
+	}
+
+	// "light <file>": load it unless the channel has loaded a lighting file before.  The terrain
+	// viewer starts with a fallback daylight that ignores clouds and the night.
+	void FirstLight(map<string, string> args)
+	{
+		if (m_Lit || !args.Contains("light") || !FileExist(args.Get("light")))
+			return;
+		GetGame().GetWorld().LoadNewLightingCfg(args.Get("light"));
+		m_Lit = true;
+	}
+
+	string EnvWeather(map<string, string> args, TStringArray res)
+	{
+		Weather w = GetGame().GetWeather();
+		if (!w)
+			return "no weather in this viewer";
+		FirstLight(args);
+		if (args.Contains("hold"))
+		{
+			w.MissionWeather(true);             // the vanilla scripts stop choosing the weather
+			w.SetRainThresholds(0, 1, 0);       // rain and snow also without heavy clouds
+			w.SetSnowfallThresholds(0, 1, 0);
+		}
+		Phenomenon(w.GetOvercast(), "overcast", 1, args, res);
+		Phenomenon(w.GetFog(), "fog", 1, args, res);
+		Phenomenon(w.GetRain(), "rain", 1, args, res);
+		Phenomenon(w.GetSnowfall(), "snow", 1, args, res);
+		Phenomenon(w.GetWindMagnitude(), "wind", 20, args, res);
+		if (args.Contains("fog_distance"))
+			w.SetDynVolFogDistanceDensity(args.Get("fog_distance").ToFloat());
+		if (args.Contains("fog_height"))
+			w.SetDynVolFogHeightDensity(args.Get("fog_height").ToFloat());
+		if (args.Contains("fog_bias"))
+			w.SetDynVolFogHeightBias(args.Get("fog_bias").ToFloat());
+		res.Insert("fog_volumetric " + w.IsDynVolFogEnabled().ToString());
+		res.Insert("fog_distance " + Num(w.GetDynVolFogDistanceDensity()));
+		res.Insert("fog_height " + Num(w.GetDynVolFogHeightDensity()));
+		res.Insert("fog_bias " + Num(w.GetDynVolFogHeightBias()));
+		return "";
+	}
+
+	// ---- the ground ---------------------------------------------------------------------
+	// The height a position type counts from.
+	static float Base(string type, float x, float z)
+	{
+		float sea = GetGame().SurfaceGetSeaLevel();             // with the tide, as drawn now
+		if (type == "aslw")
+			return sea;
+		if (type == "agl")
+			return Math.Max(sea, GetGame().SurfaceY(x, z));
+		if (type == "agls")                                     // from far above: the topmost surface
+			return Math.Max(sea, GetGame().SurfaceRoadY3D(x, 9000, z, RoadSurfaceDetection.UNDER));
+		return GetGame().SurfaceY(x, z);
+	}
+
+	// type atl|agl|agls|aslw (atl), at0 x z, at1 x z, ... -> y0, y1, ...
+	string Ground(map<string, string> args, TStringArray res)
+	{
+		string type = "atl";
+		if (args.Contains("type"))
+			type = args.Get("type");
+		if (type != "atl" && type != "agl" && type != "agls" && type != "aslw")
+			return "no position type " + type;
+		int n = 0;
+		while (args.Contains("at" + n.ToString()))
+		{
+			vector p;
+			if (!ParseVec(args.Get("at" + n.ToString()) + " 0", p))
+				return "at" + n.ToString() + " x z needed";
+			res.Insert("y" + n.ToString() + " " + Num(Base(type, p[0], p[1])));
+			n++;
+		}
+		if (n == 0)
+			return "at0 x z needed";
+		return "";
 	}
 
 	string ViewSet(map<string, string> args, TStringArray res)

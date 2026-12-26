@@ -104,6 +104,9 @@ def _steam_libraries() -> list[Path]:
     return out
 
 
+from .scene import SceneControls  # noqa: E402 - needs the exceptions above
+
+
 @dataclass
 class BuldozerConfig:
     """How to start a viewer.
@@ -198,7 +201,7 @@ class BuldozerLink(Protocol):
     def record(self, seconds: float, fps: float = 10, **kw): ...
 
 
-class _LinkBase:
+class _LinkBase(SceneControls):
     """Process, window and capture handling shared by the two links."""
 
     #: arguments every viewer gets (the link kind adds its own)
@@ -443,13 +446,21 @@ class _LinkBase:
             self._script = ScriptChannel(self.profile, alive=self.is_alive)
         return self._script
 
-    def set_view(self, position, *, look_at=None, yaw=None, pitch=None, roll: float = 0.0, fov=None):
-        """Put the viewer's camera at ``position`` (x, y, z world metres; the model viewer
+    def set_view(self, position, *, look_at=None, yaw=None, pitch=None, roll: float = 0.0, fov=None,
+                 postype: str = "agl"):
+        """Put the viewer's camera at ``position`` (x, y, z metres; the model viewer
         stands its model at about (512, 50, 512)) looking at ``look_at`` or along ``yaw`` (degrees clockwise from north) and
         ``pitch`` (degrees, negative looks down); ``fov`` in radians.  ``position`` may instead
         be a camera object with ``position``, ``target`` and ``fov``, given alone.  Without
-        an orientation the current one is kept.  Returns the :class:`View` now in force."""
+        an orientation the current one is kept.
+
+        ``postype`` says what y counts from in ``position`` and in ``look_at``, each at its own
+        spot: ``"agl"`` the ground or the sea's surface, ``"agls"`` the highest roof, bridge or pier
+        there, ``"atl"`` the terrain or the sea floor, ``"asl"`` world height 0, ``"aslw"`` the sea's
+        surface.  Camera objects always hold world heights.  So does the :class:`View` returned, the
+        one now in force; pass it as ``position`` to go back to it."""
         from .script import view_arguments
+        position, look_at = self._world_heights(position, look_at, postype)
         pos, yaw, pitch, roll, fov = view_arguments(position, look_at, yaw, pitch, roll, fov, current=self.view)
         if fov is None:
             fov = self._last_fov
@@ -469,9 +480,11 @@ class _LinkBase:
         self._last_view = None
         return self.script.release()
 
-    def shoot(self, position, *, look_at=None, yaw=None, pitch=None, roll: float = 0.0, fov=None, **capture):
+    def shoot(self, position, *, look_at=None, yaw=None, pitch=None, roll: float = 0.0, fov=None,
+              postype: str = "agl", **capture):
         """:meth:`set_view`, then a settled screenshot (``capture`` goes to :meth:`screenshot`)."""
-        self.set_view(position, look_at=look_at, yaw=yaw, pitch=pitch, roll=roll, fov=fov)
+        self.set_view(position, look_at=look_at, yaw=yaw, pitch=pitch, roll=roll, fov=fov,
+                      **({"postype": postype} if postype != "agl" else {}))
         capture.setdefault("stable", True)
         return self.screenshot(**capture)
 
@@ -491,16 +504,37 @@ class _LinkBase:
         return v
 
     # -- capture --------------------------------------------------------------------------
-    def screenshot(self, *, stable: bool = False, timeout: float = 10.0, **kw) -> np.ndarray:
+    #: whether the last ``screenshot(stable=True)`` had settled
+    settled: bool | None = None
+
+    def screenshot(self, *, stable: bool = False, timeout: float | None = None, **kw) -> np.ndarray:
         """The viewer's next frame as ``H x W x 3`` uint8, drawn after this call started.
-        ``stable=True`` waits for the picture to settle (textures still streaming in)."""
+
+        ``stable=True`` waits until it has stopped changing: textures loaded, brightness adapted.
+        That takes 1.2 to about 11 seconds.  After ``timeout`` (15, or 10 without ``stable``) the
+        frame comes back as it is and ``settled`` is False; a :class:`capture.NotSettled` warning
+        says so too, which Python shows once per line of code."""
+        from . import capture
+        if stable:
+            timeout = 15.0 if timeout is None else timeout
+            image, settled = self.screenshot_settled(timeout, **kw)
+            if not settled:
+                capture.warn_not_settled(timeout)
+            return image
+        return self._captured(capture.grab, 10.0 if timeout is None else timeout, kw)
+
+    def screenshot_settled(self, timeout: float = 15.0, **kw) -> tuple[np.ndarray, bool]:
+        """``screenshot(stable=True)`` as ``(picture, whether it had settled)``, without the warning."""
+        from . import capture
+        image, self.settled = self._captured(capture.wait_settled, timeout, kw)
+        return image, self.settled
+
+    def _captured(self, take, timeout: float, kw: dict):
         from . import capture
         self._check()
         kw.setdefault("alive", self.is_alive)
         try:
-            if stable:
-                return capture.wait_stable(self.frames, timeout, **kw)
-            return capture.grab(self.frames, timeout=timeout, **kw)
+            return take(self.frames, timeout=timeout, **kw)
         except capture.CaptureError as e:
             self._check()
             raise BuldozerError(f"capture failed: {e}") from None

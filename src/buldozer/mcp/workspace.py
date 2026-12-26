@@ -13,6 +13,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..scene import SceneControls
+
 __all__ = ["Workspace", "Instance", "WorkspaceError", "AttachedViewer"]
 
 
@@ -52,12 +54,13 @@ def _same_path(a, b) -> bool:
     return norm(a) == norm(b)
 
 
-class AttachedViewer:
+class AttachedViewer(SceneControls):
     """A running viewer this server did not start, reached through its script channel only
     (the terrain pipes and the model link cannot be taken over).  Closing it only detaches."""
 
     def __init__(self, info):
         self.info = info
+        self.KIND = info.kind
         self.pid = info.pid
         self.profile = info.profile
         self.script = info.channel()
@@ -95,15 +98,25 @@ class AttachedViewer:
                 raise WorkspaceError(f"cannot read the pictures of viewer {self.pid}: {e}") from None
         return self._frames
 
-    def screenshot(self, *, stable: bool = False, timeout: float = 10.0, **kw):
+    settled = None
+
+    def screenshot(self, *, stable: bool = False, timeout: float | None = None, **kw):
+        from .. import capture
+        if stable:
+            return self.screenshot_settled(15.0 if timeout is None else timeout, **kw)[0]
+        kw.setdefault("alive", self.is_alive)
+        return capture.grab(self.frames, timeout=10.0 if timeout is None else timeout, **kw)
+
+    def screenshot_settled(self, timeout: float = 15.0, **kw):
         from .. import capture
         kw.setdefault("alive", self.is_alive)
-        if stable:
-            return capture.wait_stable(self.frames, timeout, **kw)
-        return capture.grab(self.frames, timeout=timeout, **kw)
+        image, self.settled = capture.wait_settled(self.frames, timeout, **kw)
+        return image, self.settled
 
-    def set_view(self, position, *, look_at=None, yaw=None, pitch=None, roll=0.0, fov=None):
+    def set_view(self, position, *, look_at=None, yaw=None, pitch=None, roll=0.0, fov=None,
+                 postype="agl"):
         from ..script import view_arguments
+        position, look_at = self._world_heights(position, look_at, postype)
         pos, yaw, pitch, roll, fov = view_arguments(position, look_at, yaw, pitch, roll, fov, current=self.view)
         return self.script.set_view(pos, yaw, pitch, roll, fov)
 

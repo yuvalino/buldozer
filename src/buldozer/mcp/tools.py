@@ -10,10 +10,15 @@ import time
 
 import numpy as np
 
+from ..scene import check_postype, weather_values
 from .results import Reply, tile
 from .workspace import Workspace, WorkspaceError
 
 __all__ = ["TOOLS", "call"]
+
+POSE_WINDOW = 0.6              # seconds a pose must hold still in a sweep, where light and textures stay as they are
+MIDSUMMER = (2026, 6, 21)       # the day buldozer_environment sets the clock on in terrain mode
+
 
 def _size(size):
     if isinstance(size, str):
@@ -43,10 +48,29 @@ def buldozer_controllers(ws: Workspace, model: str) -> Reply:
                                                    "animations": v["animations"]} for k, v in ctl.items()]})
 
 
+def _settled(inst, label: str = "", missed: list | None = None, **kw):
+    """A settled frame.  One still changing at the end of the wait has its label put in ``missed``."""
+    if inst.state.get("playing"):                   # an animation never settles; time for textures only
+        return inst.link.screenshot_settled(3.0, **kw)[0]
+    img, settled = inst.link.screenshot_settled(**kw)
+    if not settled and missed is not None:
+        missed.append(label)
+    return img
+
+
+def _tell(reply: Reply, missed: list) -> Reply:
+    if missed:
+        reply.data["not_settled"] = missed
+        reply.data["note"] = "these pictures were still changing when they were taken"
+    return reply
+
+
 def _shot(ws: Workspace, inst, name: str, reply: Reply | None = None, settle: bool = True) -> Reply:
     """The instance's next settled frame in the reply, with its status line."""
-    img = inst.link.screenshot(stable=True) if settle else inst.link.screenshot()
     reply = reply or Reply()
+    missed: list = []
+    img = _settled(inst, name, missed) if settle else inst.link.screenshot()
+    _tell(reply, missed)
     reply.data.update(inst.status())
     return reply.add_image(img, ws.out_path(f"{inst.id}_{name}"), ws.inline_max)
 
@@ -126,18 +150,27 @@ def buldozer_set_rtm(ws: Workspace, rtm: str | None, phase: float | None = None,
         if phase is not None:
             inst.link.set_phase(float(phase))
         inst.state["rtm"] = rtm
+        inst.state["playing"] = bool(rtm) and phase is None
         r = Reply({"rtm": rtm, "phase": phase})
         return _shot(ws, inst, "rtm", r) if capture else Reply({**r.data, **inst.status()})
 
 
 def buldozer_environment(ws: Workspace, time_of_day: float | None = None, overcast: float | None = None,
-                         fog: float | None = None, buldozer: str | None = None, capture: bool = True) -> Reply:
-    """Read the environment, or change it: time of day in hours, overcast and fog 0..1."""
+                         fog: float | None = None, buldozer: str | None = None, capture: bool = True,
+                         rain: float | None = None, snow: float | None = None, wind: float | None = None,
+                         lighting: str | None = None) -> Reply:
+    """Read the environment, or change it: time of day in hours, overcast and fog 0..1.  Terrain mode also takes
+    rain and snow 0..1, wind in m/s and a lighting file ("default", "darknight", "underground" or a game path)."""
     inst = ws.get(buldozer)
     with inst.lock:
         link = inst.link
         if not hasattr(link, "set_environment"):
-            raise WorkspaceError(f"environment control is not available in {inst.mode} mode")
+            if not _has_channel(link) or getattr(link, "KIND", "") == "model":
+                raise WorkspaceError("environment control is not available for this Buldozer")
+            return _scene(ws, inst, time_of_day, lighting, dict(overcast=overcast, fog=fog, rain=rain, snow=snow,
+                                                                wind=wind), capture)
+        if any(v is not None for v in (rain, snow, wind, lighting)):
+            raise WorkspaceError("rain, snow, wind and lighting need a terrain-mode Buldozer")
         changed = any(v is not None for v in (time_of_day, overcast, fog))
         if changed:
             link.set_environment(overcast=overcast, fog=fog,
@@ -148,6 +181,30 @@ def buldozer_environment(ws: Workspace, time_of_day: float | None = None, overca
             data["time_of_day"] = round(data["time"] / 3600.0, 2)
         r = Reply({"environment": data})
         return _shot(ws, inst, "env", r) if (capture and changed) else Reply({**r.data, **inst.status()})
+
+
+def _scene(ws: Workspace, inst, time_of_day, lighting, weather: dict, capture: bool) -> Reply:
+    """buldozer_environment where there is a landscape: through the script channel."""
+    link = inst.link
+    # everything is checked before anything changes
+    try:
+        weather = weather_values(weather)
+    except ValueError as e:
+        raise WorkspaceError(str(e)) from None
+    if time_of_day is not None:
+        if not 0 <= float(time_of_day) < 24:
+            raise WorkspaceError("time_of_day must be from 0 to less than 24 hours")
+        minutes = min(round(float(time_of_day) * 60), 24 * 60 - 1)
+    if lighting is not None:
+        link.set_lighting(lighting)
+    if time_of_day is not None:
+        link.set_date(*MIDSUMMER, *divmod(minutes, 60))
+    now = link.set_weather(**weather) if weather else link.weather()
+    r = Reply({"environment": {k: v if isinstance(v, bool) else _round(v, 3) for k, v in now.items()}})
+    if time_of_day is not None:
+        r.data["environment"]["time_of_day"] = round(minutes / 60.0, 2)
+    changed = bool(weather) or lighting is not None or time_of_day is not None
+    return _shot(ws, inst, "env", r) if (capture and changed) else Reply({**r.data, **inst.status()})
 
 
 def buldozer_load_world(ws: Workspace, world: str, x: float, z: float, radius: float = 300.0,
@@ -185,32 +242,42 @@ def _view_data(v) -> dict:
 
 
 def buldozer_camera(ws: Workspace, position, target=None, fov: float | None = None, yaw: float | None = None,
-                    pitch: float | None = None, buldozer: str | None = None, capture: bool = True) -> Reply:
-    """Aim a Buldozer's camera (any mode): eye ``position`` [x, y, z] world metres (object mode stands
+                    pitch: float | None = None, buldozer: str | None = None, capture: bool = True,
+                    postype: str = "agl") -> Reply:
+    """Aim a Buldozer's camera (any mode): eye ``position`` [x, y, z] in metres (object mode stands
     the model at about [512, 50, 512]; buldozer_view right after buldozer_show_model gives the viewer's own framing)
     looking at ``target`` [x, y, z], or along ``yaw`` (degrees clockwise from north) and ``pitch`` (degrees,
     negative looks down).  ``fov`` is the field of view in degrees.  Without target/yaw/pitch the current
-    orientation is kept.  Returns the view now in force."""
+    orientation is kept.  ``postype`` is what the y of position and target counts from: "agl" (default) the
+    ground below each, or the sea's surface; "agls" the highest roof, bridge or pier there; "atl" the terrain, or
+    the sea floor; "asl" world height 0; "aslw" the sea's surface.  Returns the view now in force in world heights:
+    pass a position from it back with postype "asl"."""
+    try:
+        postype = check_postype(postype)
+    except ValueError as e:
+        raise WorkspaceError(str(e)) from None
     inst = ws.get(buldozer)
     with inst.lock:
         link = inst.link
         if _has_channel(link):
             v = link.set_view(tuple(position), look_at=None if target is None else tuple(target), yaw=yaw,
-                              pitch=pitch, fov=None if fov is None else math.radians(float(fov)))
-            inst.state["camera"] = _round(position, 1)
+                              pitch=pitch, fov=None if fov is None else math.radians(float(fov)),
+                              **({"postype": postype} if postype != "agl" else {}))
+            inst.state["camera"] = _round(v.position, 1)
             r = Reply({"view": _view_data(v)})
         else:
             if any(a is not None for a in (target, fov, yaw, pitch)):
                 raise WorkspaceError("this Buldozer runs without the script channel: only the position (x, z) "
                                      "can be set")
             link.set_camera(tuple(position))
-            inst.state["camera"] = _round(position, 1)
-            r = Reply({"position": _round(position)})
+            at = [position[0], position[-1]]                   # the viewer keeps its own height
+            inst.state["camera"] = _round(at, 1)
+            r = Reply({"position_x_z": _round(at)})
         return _shot(ws, inst, "camera", r) if capture else Reply({**r.data, **inst.status()})
 
 
 def buldozer_view(ws: Workspace, buldozer: str | None = None) -> Reply:
-    """The view a Buldozer shows now: position, direction, yaw/pitch, field of view (degrees), and whether
+    """The view a Buldozer shows now: position (world heights, postype "asl"), direction, yaw/pitch, field of view (degrees), and whether
     it is buldozer's camera ("script") or the viewer's own ("editor")."""
     inst = ws.get(buldozer)
     with inst.lock:
@@ -221,7 +288,7 @@ def buldozer_view(ws: Workspace, buldozer: str | None = None) -> Reply:
 
 def buldozer_attach(ws: Workspace, profile: str) -> Reply:
     """Add a Buldozer that is already running (started by another buldozer process) to this session, by its
-    profile folder.  Only its script channel is usable (camera, view, screenshot); stopping it only detaches."""
+    profile folder.  Only its script channel is usable (camera, view, screenshot, and in terrain mode the environment); stopping it only detaches."""
     inst = ws.attach(profile)
     with inst.lock:
         ping = inst.link.script.ping()
@@ -230,7 +297,7 @@ def buldozer_attach(ws: Workspace, profile: str) -> Reply:
 
 
 def buldozer_edit_objects(ws: Workspace, operations: list, buldozer: str | None = None, capture: bool = True) -> Reply:
-    """Apply object edits to a terrain-mode Buldozer.  Each operation is one of
+    """Apply object edits to a terrain-mode Buldozer.  Positions are in world heights.  Each operation is one of
     {"op":"create","id":N,"model":"path.p3d","position":[x,y,z],"yaw":deg},
     {"op":"move","id":N,"position":[x,y,z],"yaw":deg}, {"op":"destroy","id":N,"position":[x,y,z]}."""
     inst = ws.get(buldozer, "terrain")
@@ -293,7 +360,7 @@ def buldozer_run(ws: Workspace, steps: list, buldozer: str | None = None, captur
     e.g. {"tool":"set_controller","controller":"doors1","value":1}.  capture: "last" returns one screenshot
     after the final step, "each" returns one labelled sheet with a frame per step, "none" returns none."""
     inst = ws.get(buldozer)
-    frames, labels, log = [], [], []
+    frames, labels, log, missed = [], [], [], []
     with inst.lock:
         for i, step in enumerate(steps):
             step = dict(step)
@@ -305,13 +372,13 @@ def buldozer_run(ws: Workspace, steps: list, buldozer: str | None = None, captur
             log.append({"step": i, "tool": name, **{k: v for k, v in out.data.items()
                                                     if k not in ("buldozer", "mode", "alive")}})
             if capture == "each":
-                frames.append(inst.link.screenshot(stable=True))
                 labels.append(f"{i}: {name} " + " ".join(f"{k}={v}" for k, v in step.items())[:40])
+                frames.append(_settled(inst, labels[-1], missed))
         r = Reply({"steps": log})
         if capture == "each" and frames:
             if inst.mode == "object":
                 frames = _autocrop(frames)
-            r.data.update(inst.status())
+            _tell(r, missed).data.update(inst.status())
             return r.add_image(tile(frames, cols=min(4, len(frames)), labels=labels),
                                ws.out_path(f"{inst.id}_run_sheet"), max(ws.inline_max, 1536))
         if capture == "last":
@@ -354,7 +421,7 @@ def buldozer_check_animation(ws: Workspace, model: str, controller: str | None =
         raise WorkspaceError(f"{model} has no controller {controller!r}; it has: "
                              f"{[c['controller'] for c in info['controllers']] or 'none'}")
     inst = ws.get(buldozer, "object")
-    frames, labels, ranges = [], [], {}
+    frames, labels, missed, ranges = [], [], [], {}
     t0 = time.perf_counter()
     with inst.lock:
         if inst.model != model:
@@ -363,33 +430,34 @@ def buldozer_check_animation(ws: Workspace, model: str, controller: str | None =
         for c in ctls:
             for v in np.linspace(c["min"], c["max"], max(2, int(steps))):
                 lo, hi = inst.link.set_controller(c["controller"], float(v))
-                frames.append(inst.link.screenshot(stable=True))
                 labels.append(f"{c['controller']} = {v:.2f}")
+                frames.append(_settled(inst, labels[-1], missed, **({"window": POSE_WINDOW} if frames else {})))
             ranges[c["controller"]] = [lo, hi]
             inst.link.set_controller(c["controller"], float(c["min"]))      # leave it at rest
     if crop:
         frames = _autocrop(frames)
     r = Reply({**inst.status(), "controllers": [c["controller"] for c in ctls], "reported_ranges": ranges,
                "frames": len(frames), "seconds": round(time.perf_counter() - t0, 1)})
-    return r.add_image(tile(frames, cols=max(2, int(steps)), labels=labels),
+    return _tell(r, missed).add_image(tile(frames, cols=max(2, int(steps)), labels=labels),
                        ws.out_path("check_animation"), max(ws.inline_max, 1792))
 
 
 def buldozer_check_rtm(ws: Workspace, model: str, rtm: str, steps: int = 6, buldozer: str | None = None) -> Reply:
     """Show a model in Buldozer with a skeletal animation file and return its poses across the animation."""
     inst = ws.get(buldozer, "object")
-    frames, labels = [], []
+    frames, labels, missed = [], [], []
     with inst.lock:
         if inst.model != model:
             inst.link.show(model, wait=True)
             inst.model, inst.state = model, {}
         inst.link.set_rtm(rtm)
+        inst.state["playing"] = False                   # held at each phase
         for p in np.linspace(0.0, 1.0, max(2, int(steps))):
             inst.link.set_phase(float(p))
-            frames.append(inst.link.screenshot(stable=True))
             labels.append(f"phase {p:.2f}")
+            frames.append(_settled(inst, labels[-1], missed, **({"window": POSE_WINDOW} if frames else {})))
         inst.state["rtm"] = rtm
-    return Reply({**inst.status(), "frames": len(frames)}).add_image(
+    return _tell(Reply({**inst.status(), "frames": len(frames)}), missed).add_image(
         tile(frames, cols=min(6, len(frames)), labels=labels), ws.out_path("check_rtm"), max(ws.inline_max, 1792))
 
 
@@ -401,15 +469,17 @@ def buldozer_compare(ws: Workspace, instances: list | None = None, steps: list |
     if not insts:
         raise WorkspaceError("no Buldozer is running")
 
+    missed: list = []
+
     def one(inst):
         if steps:
             buldozer_run(ws, steps, buldozer=inst.id, capture="none")
         with inst.lock:
-            return inst.link.screenshot(stable=True)
+            return _settled(inst, inst.id, missed)
     with ThreadPoolExecutor(max_workers=len(insts)) as ex:
         frames = list(ex.map(one, insts))
     labels = [f"{i.id}: {i.model or i.world or i.mode}" for i in insts]
-    return Reply({"instances": [i.status() for i in insts]}).add_image(
+    return _tell(Reply({"instances": [i.status() for i in insts]}), missed).add_image(
         tile(frames, cols=len(frames), labels=labels, cell_max=960), ws.out_path("compare"), max(ws.inline_max, 1920))
 
 

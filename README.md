@@ -106,26 +106,66 @@ viewer (a mod passed with `-mod=`, shipped inside the package) and talks to it t
 in the viewer's profile folder. It works in both kinds of viewer:
 
 ```python
-link.set_view((6100, 340, 7700), look_at=(6200, 300, 7800), fov=0.9)   # eye, target, radians
-link.set_view((6100, 340, 7700), yaw=135, pitch=-20)                  # or angles in degrees
+link.set_view((6100, 40, 7700), look_at=(6200, 0, 7800), fov=0.9)    # eye, target, radians
+link.set_view((6100, 40, 7700), yaw=135, pitch=-20)                   # or angles in degrees
 print(link.view())                                                    # where it is now
-image = link.shoot((6150, 320, 7650), yaw=300, pitch=-10)              # set the view, then capture
+image = link.shoot((6150, 20, 7650), yaw=300, pitch=-10)              # set the view, then capture
 ```
 
-Yaw is clockwise from north, pitch negative looks down. Coordinates are the viewer's world
-metres in both viewers: the model viewer stands its model at about (512, 50, 512) and starts its
+Yaw is clockwise from north, pitch negative looks down. Coordinates are metres,
+`(x, height, z)`. The model viewer stands its model at about (512, 50, 512) and starts its
 own camera 20 m south of it, so `link.view()` right after `show()` tells you where to aim from.
 The view is put back after every `show()`.
+
+In a terrain, `postype` says what heights count from, under the names Arma uses. It applies to
+the eye and to the target, each at its own spot:
+
+| `postype` | Height 0 is |
+|---|---|
+| `"agl"` (default) | the ground, or the water's surface at sea |
+| `"agls"` | the highest surface to walk on there: roof, bridge, pier, else as `"agl"` |
+| `"atl"` | the ground, or the sea floor at sea |
+| `"asl"` | height 0 of the world: the viewer's own coordinates |
+| `"aslw"` | the sea's surface, which rises and falls (0.5 to 1 m in the terrain viewer) |
+
+```python
+link.shoot((6100, 1.7, 7700), look_at=(6200, 5, 7800))                 # eye height on the ground
+link.shoot((6100, 1.7, 7700), yaw=90, pitch=0, postype="agls")         # ... on the pier
+before = link.view()                                                   # a view is in world heights ...
+link.set_view(before)                                                  # ... and can be given back
+link.ground_height(6100, 7700)                                         # or a list of (x, z)
+```
+
+Up to version 0.0.3 all heights were world heights: add `postype="asl"` to calls written for it.
 
 <p align="center">
   <img alt="four views of one village, each set with shoot()" src="https://raw.githubusercontent.com/yuvalino/buldozer/main/rsc/camera_views.png" width="720" />
 </p>
 
+## Weather, light and time
+
+In a terrain viewer:
+
+```python
+link.set_date(2026, 6, 21, 23, 30)                             # nights too
+link.set_weather(overcast=0.3, fog=0.1, rain=0, wind=3)         # at once, and it stays
+link.weather()                                                 # what it is now
+link.set_lighting("darknight")                                 # or a game path
+```
+
+The brightness adapts for a few seconds after a big change, as the player's eye does. Model
+viewers have `set_environment()` instead.
+
 ## Pictures and recordings
 
 `screenshot()` returns the next frame the viewer presents. vwin copies it inside the
 viewer before it reaches the screen, so pictures work while the window is covered or parked
-off-screen, and while the display is off. `record()` and `recorder()` capture a series of
+off-screen, and while the display is off. With `stable=True` (always in `shoot()`) it first waits
+until the picture has stopped changing: textures loaded and the brightness adapted (but for a last
+slow creep of up to about 4 levels of 255), while moving
+leaves, water and rain do not count. That takes 1.2 seconds when nothing changes and up to about 11
+after a big change of light. If it is still changing after 15 seconds (moving clouds, waves close by)
+you get the picture as it is: `link.settled` is then False, and there is a `capture.NotSettled` warning. `record()` and `recorder()` capture a series of
 frames, saved
 as MP4 when ffmpeg is installed and as a GIF otherwise. `capture.contact_sheet()`
 lays frames out in a grid with labels.

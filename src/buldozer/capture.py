@@ -15,15 +15,17 @@ import ctypes
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 import time
+import warnings
 import zlib
 from ctypes import wintypes as wt
 from pathlib import Path
 
 import numpy as np
 
-__all__ = ["grab", "to_rgb", "wait_stable", "save_png", "contact_sheet", "label", "resize", "Recorder",
+__all__ = ["grab", "to_rgb", "wait_stable", "wait_settled", "Settling", "NotSettled", "save_png", "contact_sheet", "label", "resize", "Recorder",
            "Recording", "CaptureError", "is_blank", "difference"]
 
 
@@ -146,29 +148,138 @@ def resize(image: np.ndarray, max_size: int | None) -> np.ndarray:
     return np.ascontiguousarray(image[ys][:, xs])
 
 
-def wait_stable(source, timeout: float = 10.0, tolerance: float = 0.002, *, interval: float = 0.15,
-                **kw) -> np.ndarray:
-    """Grab until two consecutive frames differ in less than ``tolerance`` of their pixels.
+class NotSettled(UserWarning):
+    """The picture was still changing when the time to wait for it was over."""
 
-    Returns the last frame.  If the picture never settles (animated scene) the last frame is
-    returned once ``timeout`` has passed; a viewer that presents nothing raises.
+
+class Settling:
+    """Decides from a run of frames whether the picture has stopped changing.
+
+    Single pixels are no use: leaves, rain and water never hold still, and brightness that creeps
+    towards its end changes less from frame to frame than they do.  So frames are reduced to blocks
+    of 32 pixels, and the mean of the older half of the last ``WINDOW`` seconds is compared with
+    that of the newer half, which averages the flicker out.  Settled means that
+
+    * brightness and contrast of the blocks agree, on average and in all but a few blocks (a small
+      part still moving or loading), and
+    * the brightness of the whole picture is flat, or nearly so over the longer ``LONG`` seconds:
+      the eye adaptation creeps by as little as half a level a second and then stops.
+
+    The limits are in levels of 0 to 255 and come from recordings (docs/buldozer.md).
+    """
+
+    WINDOW, LONG = 1.2, 3.0
+    BRIGHTNESS, CONTRAST = 0.5, 0.7                 # mean difference over all blocks
+    LOCAL, LOCAL_SHARE = 6.0, 0.005                 # a block has changed; share of blocks that may
+    FLAT, NEARLY_FLAT = 0.05, 0.4                   # drift of the whole picture
+
+    def __init__(self, window: float = WINDOW):
+        self.window = float(window)
+        self._seen: list[tuple] = []                # (time, block brightness, block contrast, brightness)
+
+    @staticmethod
+    def reduce(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Brightness and contrast of the picture in 16-pixel cells."""
+        h, w = image.shape[0] // 16 * 16, image.shape[1] // 16 * 16
+        if not h or not w:
+            raise ValueError("the picture is too small")
+        grey = image[:h, :w].astype(np.uint16).sum(axis=2).astype(np.float32) / 3
+        cells = grey.reshape(h // 16, 16, w // 16, 16)
+        return cells.mean((1, 3)), cells.std((1, 3))
+
+    @staticmethod
+    def _blocks(cells: np.ndarray) -> np.ndarray:
+        h, w = cells.shape[0] // 2 * 2, cells.shape[1] // 2 * 2
+        return cells[:h, :w].reshape(h // 2, 2, w // 2, 2).mean((1, 3)) if h and w else cells
+
+    def add(self, when: float, image: np.ndarray) -> bool:
+        """Take in the frame seen at ``when`` (seconds); True when the picture has settled."""
+        return self.add_cells(when, *self.reduce(image))
+
+    def add_cells(self, when: float, brightness: np.ndarray, contrast: np.ndarray) -> bool:
+        if self._seen and self._seen[-1][1].shape != self._blocks(brightness).shape:
+            self._seen.clear()                      # the window was resized
+        self._seen.append((when, self._blocks(brightness), self._blocks(contrast), float(brightness.mean())))
+        while len(self._seen) > 4 and when - self._seen[0][0] > max(self.window, self.LONG) + 1:
+            self._seen.pop(0)
+        halves = self._halves(self.window)
+        if halves is None:
+            return False
+        older, newer = halves
+        d = np.abs(np.mean([f[1] for f in older], axis=0) - np.mean([f[1] for f in newer], axis=0))
+        k = np.abs(np.mean([f[2] for f in older], axis=0) - np.mean([f[2] for f in newer], axis=0))
+        if d.mean() >= self.BRIGHTNESS or k.mean() >= self.CONTRAST or (d > self.LOCAL).mean() > self.LOCAL_SHARE:
+            return False
+        return self._drift(halves) < self.FLAT or self._drift(self._halves(self.LONG)) < self.NEARLY_FLAT
+
+    def _halves(self, seconds: float):
+        now = self._seen[-1][0]
+        if now - self._seen[0][0] < seconds:
+            return None
+        older = [f for f in self._seen if now - seconds <= f[0] < now - seconds / 2]
+        newer = [f for f in self._seen if f[0] >= now - seconds / 2]
+        if len(older) > 1 and len(newer) > 1:
+            return older, newer
+        # a slow viewer (or a big picture): the last four frames, which then span more than that
+        last = self._seen[-4:]
+        return (last[:2], last[2:]) if len(last) == 4 else None
+
+    @staticmethod
+    def _drift(halves) -> float:
+        if halves is None:
+            return float("inf")
+        older, newer = (sum(f[3] for f in half) / len(half) for half in halves)
+        return abs(older - newer)
+
+
+def wait_settled(source, timeout: float = 15.0, *, interval: float = 0.06, window: float = Settling.WINDOW,
+                 **kw) -> tuple[np.ndarray, bool]:
+    """Grab until the picture has stopped changing (see :class:`Settling`).
+
+    Returns the last frame and whether it had settled; after ``timeout`` seconds the frame comes
+    back as it is, with False.  Takes ``window`` seconds at least, so ``timeout`` must be longer;
+    less than the usual 1.2 only suits scenes whose light and textures are known to be still.
+    Raises :class:`CaptureError` when the viewer stops giving frames.
     """
     deadline = time.monotonic() + timeout
-    prev = None
-    err: Exception | None = None
+    max_size, fresh, alive = kw.pop("max_size", None), kw.pop("fresh", 2), kw.get("alive")
+    rule = Settling(window)
+    cur = None
     while True:
+        began = time.monotonic()
+        err: Exception | None = None
         try:
-            cur = grab(source, timeout=max(1.0, deadline - time.monotonic()), **kw)
+            cur = grab(source, timeout=max(1.0, deadline - began), fresh=fresh, **kw)
+            fresh = 1                               # the first frame came after the change, so do the rest
         except CaptureError as e:
-            cur, err = None, e
-        if cur is not None and prev is not None and difference(prev, cur) < tolerance:
-            return cur
+            err = e
+            if alive is not None and not alive():
+                raise
+        else:
+            if rule.add(time.monotonic(), cur):
+                return resize(cur, max_size), True
         if time.monotonic() >= deadline:
-            if cur is None:
-                raise err or CaptureError("capture failed")
-            return cur
-        prev = cur if cur is not None else prev
-        time.sleep(interval)
+            if err is not None:                     # never an old frame for a viewer that has stopped
+                raise err
+            return resize(cur, max_size), False
+        time.sleep(max(0.005, interval - (time.monotonic() - began)))
+
+
+def warn_not_settled(timeout: float) -> None:
+    """Warn with :class:`NotSettled`, at the line outside this package that asked for the picture."""
+    here = str(Path(__file__).parent)
+    frame, level = sys._getframe(1), 2
+    while frame is not None and frame.f_code.co_filename.startswith(here):
+        frame, level = frame.f_back, level + 1
+    warnings.warn(f"the picture was not seen to settle within {timeout:g} s", NotSettled, stacklevel=level)
+
+
+def wait_stable(source, timeout: float = 15.0, **kw) -> np.ndarray:
+    """:func:`wait_settled`, but only the frame; warns with :class:`NotSettled` when time ran out."""
+    image, settled = wait_settled(source, timeout, **kw)
+    if not settled:
+        warn_not_settled(timeout)
+    return image
 
 
 # ------------------------------------------------------------------------------------------

@@ -39,6 +39,10 @@ viewer kind; it is described at the end.
 | replacing the DXGI factory's `CreateSwapChain` slots (even with a function that only calls the original) stops the model viewer from reporting swapped models after the first: `show()` times out on "showing the model" | same model sequence with and without that hook: 2 of 4 against 4 of 4; vwin hooks `Present` only |
 | after "model on screen" the first frames show the model untextured and white-ish; textures arrive within about a second | contact sheets; use `screenshot(stable=True)` |
 | after a world load the exposure is blown out for about 3 s | frame mean 243 falling to 175 |
+| `screenshot(stable=True)` compares the two halves of the last 1.2 s in blocks of 32 pixels (`capture.Settling`) and wants the whole picture's brightness flat | 47 recorded changes (terrain viewer and real game; camera, light, weather, first views): the picture returned is within 1 of 255 levels of the final one in all, after 1.3 to 11 s. In 18 further live scenes it was within 1.5 levels in 15, and 2 to 3 off with moving clouds, waves and the slow creep below. The rule up to 0.0.3, two frames in a row with under 0.2 % of pixels changed, returned a nearly white picture after 0.3 s, and never settled with leaves in view (its `tolerance` argument is gone) |
+| the eye adaptation ends in a slow creep and then stops at once: mostly within 10 s, but a roof seen after a town crept 0.2 levels a second for 17 s. `Settling` accepts a creep that slow, so such a picture can be about 4 levels (of 255) too bright or dark | the same recordings; 30 s recordings |
+| the creep cannot be cut short: `World.SetEyeAccom` with a pulse up or down ends at the same time, and -1 leaves the picture black | the roof scene, five ways |
+| the engine does not say when it is done: `World.GetEyeAccom()` stays at 1.0 throughout | read every 0.1 s during changes of light |
 | Steam's overlay toast appears bottom-right for the first seconds of a run | visible in early screenshots |
 
 ## Background mode (focus and mouse pointer)
@@ -201,7 +205,33 @@ terrain link's cursor record moves only x and z; the model link has no camera at
 | in the model viewer, showing another model removes the script camera (its reference turns null); it must be created again | `event.camera_lost` after each model swap; `view.get` reports `owner editor` at (512, 50, 492) until the view is set again |
 | terrain-link create / move records did not move the view in these runs (the earlier note "the cursor jumps to the object" was made without the vwin shim) | reported camera unchanged across create, move and destroy |
 | `GetGame().GetWorldName()` is empty in both viewer kinds, so the script cannot tell which kind it runs in | `ping`: `world` empty; buldozer adds `kind` from `viewer.json` |
-| `GetGame().GetWorld().SetDate(y, m, d, h, min)` is accepted (`env.date`) | answered `ok` in the terrain viewer; effect not seen (no picture). The model viewer crashes at night through the model link (see Model link); the channel does not guard against that |
+| `GetGame().GetWorld().SetDate(y, m, d, h, min)` sets the time (`env.date`), nights included, once a lighting file is loaded (see Weather and light) | terrain viewer, 23:00: mean sky colour (9, 21, 49) against (135, 186, 241) at 11:00. The model viewer crashes at night through the model link (see Model link), so `link.set_date` refuses there; the raw channel does not guard against it |
+
+### Weather and light
+
+Terrain viewer, Chernarus, 2026-12-26 (`link.set_weather`, `set_lighting`, `set_date`).
+
+| Rule | Evidence |
+|---|---|
+| until a lighting file is loaded the viewer draws a fallback daylight: clouds do nothing and 23:00 is a bright dusk.  After `GetWorld().LoadNewLightingCfg("dz\data\lighting\lighting_default.txt")` both work | sky at 23:00 (139, 185, 241) before, (9, 21, 49) after; overcast 1 changes the sky by a few levels before, to (79, 107, 164) after |
+| so the first `set_weather` or `set_date` of a terrain viewer loads that file, unless `set_lighting` loaded one before | `light` argument, `m_Lit` in the script |
+| `WeatherPhenomenon.SetLimits` + `Set(value, 0, long)` takes effect at once and holds; `MissionWeather(true)` stops the vanilla scripts from choosing the weather; what a request does not name is pinned at its present value | `GetActual()` equal to the value in the same answer and 3 s later, for overcast, fog, rain, snow and wind |
+| loading a world again drops the lighting (night turns into the fallback daylight), so `load_world` sends `env.fresh` and the next change loads the file again | mean picture value 15 at night, 191 after a second load |
+| fog, rain and snow show; rain and snow need no heavy clouds once `SetRainThresholds` / `SetSnowfallThresholds` are (0, 1, 0) | pictures |
+| wind 0 becomes 0.1 | `GetActual()` |
+| the volumetric fog values are stored but not drawn when the world does not enable it: `IsDynVolFogEnabled()` is false in the terrain viewer with `ChernarusPlus` | pictures with and without identical |
+| the brightness adapts for 1 to 10 s after a change of light, longest from dark to bright and in the real game | frames after each change |
+| the viewer finds only what is on the work drive: a lighting file that is not there answers `no file` | Nasdara's, not unpacked |
+
+### The ground
+
+| Rule | Evidence |
+|---|---|
+| `SurfaceY(x, z)` is the height of the loaded terrain, height edits included; below 0 it is the sea floor; 0 everywhere in the model viewer | six points of Chernarus equal to `World.height_at` within 0.01 m, two of them outside the map |
+| the sea's surface is not at 0: `SurfaceGetSeaLevel()` rises and falls between 0.5 and 1.0 m, everywhere alike; `GetWaterSurfaceHeightNoFakeWave` gives the same value; wind makes no difference | read repeatedly in the terrain viewer, calm and with 15 m/s of wind |
+| `SurfaceRoadY3D(x, 9000, z, UNDER)` is the topmost surface to walk on, also with the camera 2 km away; without an object there it is the terrain, at sea its floor | a pier, a bridge and a house on a made-up map |
+| the first `ground` answer after a height edit still has the old height, the next one the new; so buldozer sends a `ping` between them | 150 of 150 edits without the ping, 0 of 120 with it |
+| `agl` is the higher of terrain and sea, `agls` the higher of topmost surface and sea, `atl` the terrain, `aslw` the sea; ponds count as land | what `set_view` does |
 
 ### Pictures
 
@@ -236,7 +266,11 @@ with five decimals (its own float formatting drops digits on large coordinates).
 | `view.set` | `pos x y z`, `ori yaw pitch roll`, optional `fov <radians>` | `pos`, `dir`, `ori`, `fov`, `owner script`; creates the camera on first use and whenever its reference is null |
 | `view.get` | | as above; when the script's camera is not active: `pos` / `dir` from the current-camera calls, `ori` worked out from `dir`, no `fov`, `owner editor` |
 | `view.release` | | switches the script camera off; `note` that the view does not return to the editor camera, then the view as `view.get` |
-| `env.date` | `date y m d h min` | sets the world date and time |
+| `env.date` | `date y m d h min`, optional `light <file>` | sets the world date and time; `light` is loaded first unless a lighting file was loaded before |
+| `env.weather` | any of `overcast`, `fog`, `rain`, `snow` (0..1), `wind` (m/s), `fog_distance`, `fog_height` (0..1), `fog_bias` (m); `hold` to stop the game's own weather; `light` as above | the values in force, and `fog_volumetric` |
+| `env.lighting` | `path <file>` | loads a lighting file; `error no file ...` when the viewer cannot find it |
+| `env.fresh` | | forget that a lighting file was loaded; sent before a world load |
+| `ground` | `type atl`, `agl`, `agls` or `aslw` (default `atl`), `at0 x z`, `at1 x z`, ... (at most 100) | `y0`, `y1`, ...: what that position type counts from |
 
 ### Profiles
 

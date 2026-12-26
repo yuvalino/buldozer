@@ -354,8 +354,10 @@ class ScriptChannel:
         return self.request("view.release", timeout)
 
     def set_date(self, year: int, month: int, day: int, hour: int, minute: int = 0,
-                 timeout: float | None = None) -> dict:
-        return self.request("env.date", timeout, date=[int(year), int(month), int(day), int(hour), int(minute)])
+                 timeout: float | None = None, light: str | None = None) -> dict:
+        """``light``: a lighting file to load first unless one was loaded before (``link.set_date`` gives it)."""
+        return self.request("env.date", timeout, date=[int(year), int(month), int(day), int(hour), int(minute)],
+                            light=light)
 
     def __repr__(self) -> str:
         return f"ScriptChannel({str(self.profile)!r})"
@@ -365,7 +367,8 @@ def view_arguments(position, look_at=None, yaw=None, pitch=None, roll=0.0, fov=N
     """Normalise ``set_view`` arguments to ``(position, yaw, pitch, roll, fov)``.
 
     ``position`` may also be a camera object with ``position``, ``target`` and a vertical
-    ``fov`` in degrees, given alone.  ``current`` is a callable returning the current
+    ``fov`` in degrees, given alone, or a :class:`View`, whose angles and field of view hold
+    where none are given.  ``current`` is a callable returning the current
     :class:`View`, used when neither ``look_at`` nor ``yaw``/``pitch`` is given.
     """
     if hasattr(position, "position") and hasattr(position, "target"):          # a camera object
@@ -375,6 +378,13 @@ def view_arguments(position, look_at=None, yaw=None, pitch=None, roll=0.0, fov=N
         position, look_at = cam.position, cam.target
         if fov is None and getattr(cam, "fov", None) is not None and getattr(cam, "ortho_height", None) is None:
             fov = math.radians(float(cam.fov))
+    elif isinstance(position, View):
+        view = position
+        position, roll = view.position, roll or view.roll
+        if look_at is None:
+            yaw, pitch = (view.yaw if yaw is None else yaw), (view.pitch if pitch is None else pitch)
+        if fov is None:
+            fov = view.fov
     pos = tuple(float(v) for v in position)
     if len(pos) != 3:
         raise ValueError("position must be (x, y, z)")
